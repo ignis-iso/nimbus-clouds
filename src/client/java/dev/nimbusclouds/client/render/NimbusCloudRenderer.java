@@ -12,6 +12,7 @@ import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.nimbusclouds.client.cloud.CloudMesher;
 import dev.nimbusclouds.client.cloud.CloudShape;
+import dev.nimbusclouds.client.cloud.FlowGrid;
 import dev.nimbusclouds.client.config.NimbusConfig;
 import dev.nimbusclouds.client.mixin.BiomeManagerAccessor;
 import java.util.concurrent.CompletableFuture;
@@ -47,7 +48,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	public static final NimbusCloudRenderer INSTANCE = new NimbusCloudRenderer();
 
 	private static final Logger LOGGER = LogUtils.getLogger();
-	private static final int UBO_SIZE = 6 * 16;
+	private static final int UBO_SIZE = 8 * 16;
 	private static final int USAGE_UBO = 2 | 128;
 	private static final int USAGE_TEXEL = 2 | 256;
 	private static final double REBUILD_DRIFT_BLOCKS = 48.0;
@@ -164,11 +165,24 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		CloudShape meshShape = current.shape();
 		int cellWidth = meshShape.cellWidth();
 		int cellHeight = meshShape.cellHeight();
+
+		// Local wind keeps moving each column in the shader until the next rebuild. Clouds near the
+		// camera have moved by the wind at the camera, so look for the camera's cell in the unmoved mesh.
+		float sinceBuild = (float) Math.max(0.0, seconds - meshShape.windTime());
+		float flowX = 0.0F;
+		float flowZ = 0.0F;
+		if (current.flow() != null) {
+			double[] sample = new double[5];
+			current.flow().sample(cloudSpaceX / cellWidth - current.centerX(), cloudSpaceZ / cellWidth - current.centerZ(), sample);
+			flowX = (float) (sample[2] * sinceBuild);
+			flowZ = (float) (sample[3] * sinceBuild);
+		}
+
 		this.updateInsideFaces(
 			current,
-			(int) Math.floor(cloudSpaceX / cellWidth) - current.centerX(),
+			(int) Math.floor((cloudSpaceX - flowX) / cellWidth) - current.centerX(),
 			(int) Math.floor((cameraPos.y - cloudBottom) / cellHeight),
-			(int) Math.floor(cloudSpaceZ / cellWidth) - current.centerZ()
+			(int) Math.floor((cloudSpaceZ - flowZ) / cellWidth) - current.centerZ()
 		);
 
 		int quads = Math.max(this.meshFaces, this.insideFaces);
@@ -178,7 +192,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 		this.lastPrepareInfo = "color=" + Integer.toHexString(color) + " bottomY=" + bottomY + " range=" + range + " camY=" + cameraPos.y;
 		RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(6 * quads);
-		this.writeUniforms(config, color, light, current, cloudSpaceX, cloudSpaceZ, (float) (cloudBottom - cameraPos.y));
+		this.writeUniforms(config, color, light, current, cloudSpaceX, cloudSpaceZ, (float) (cloudBottom - cameraPos.y), sinceBuild, flowX, flowZ);
 	}
 
 	private int pendingRevision = -1;
@@ -212,12 +226,16 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			time,
 			light.meshX(),
 			light.meshY(),
-			light.meshZ()
+			light.meshZ(),
+			// The wind pattern is sampled every step even when shapes do not evolve: it keeps moving.
+			Math.floor(seconds / EVOLUTION_STEP_SECONDS) * EVOLUTION_STEP_SECONDS,
+			config.windVariation,
+			config.convergence
 		);
 	}
 
 	private void upload(CloudMesher.Mesh built) {
-		int bytes = built.faceCount() * CloudMesher.BYTES_PER_FACE;
+		int bytes = built.byteLength();
 		if (this.meshBuffer == null || this.meshBuffer.size() < bytes) {
 			if (this.meshBuffer != null) {
 				this.meshBuffer.close();
@@ -310,7 +328,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	}
 
 	private void writeUniforms(
-		NimbusConfig config, int color, LightState light, CloudMesher.Mesh current, double cloudSpaceX, double cloudSpaceZ, float relativeBottom
+		NimbusConfig config, int color, LightState light, CloudMesher.Mesh current, double cloudSpaceX, double cloudSpaceZ, float relativeBottom,
+		float sinceBuild, float flowX, float flowZ
 	) {
 		CloudShape shape = current.shape();
 		Vector4f cloudColor = ARGB.vector4fFromARGB32(color);
@@ -330,7 +349,14 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				.putVec4(shape.cellWidth(), shape.cellHeight(), shape.cellWidth(), shape.layers())
 				.putVec4(light.dirX(), light.dirY(), light.dirZ(), light.strength())
 				.putVec4(light.sunset())
-				.putVec4(light.tint().x(), light.tint().y(), light.tint().z(), (float) current.radius() * shape.cellWidth());
+				.putVec4(light.tint().x(), light.tint().y(), light.tint().z(), (float) current.radius() * shape.cellWidth())
+				.putIVec4(
+					current.flow() == null ? 0 : current.flow().origin(),
+					FlowGrid.SPACING,
+					current.flow() == null ? 0 : current.flow().side(),
+					current.flowOffset()
+				)
+				.putVec4(sinceBuild, flowX, flowZ, 0.0F);
 		}
 	}
 
@@ -394,6 +420,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		CloudMesher.Mesh m = this.mesh;
 		return "faces=" + this.meshFaces + " inside=" + this.insideFaces + " pending=" + (this.pending != null) + " failed=" + this.failed
 			+ (m == null ? " mesh=none" : " center=" + m.centerX() + "," + m.centerZ() + " radius=" + m.radius() + " shape=" + m.shape())
+			+ (m != null && m.flow() != null ? " " + m.flow().stats() : "")
 			+ " buildMs=" + this.lastBuildMillis + " lastPrepare=" + this.lastPrepareInfo;
 	}
 

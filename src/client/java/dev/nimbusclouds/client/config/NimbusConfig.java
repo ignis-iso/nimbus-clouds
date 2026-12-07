@@ -41,6 +41,10 @@ public final class NimbusConfig {
 	public double windSpeed = 1.2;
 	/** Wind direction in degrees: 0 = towards east (+X), 90 = towards south (+Z). */
 	public double windDirection = 20.0;
+	/** How much the local wind deviates from the main wind (swirls, clouds going different ways), 0..1. */
+	public double windVariation = 0.5;
+	/** How strongly converging air piles clouds up so neighbours grow together and merge, 0..1. */
+	public double convergence = 0.4;
 	/** How fast cloud shapes change over time; 0 freezes their shape (they still drift). */
 	public double evolutionSpeed = 1.0;
 	/** Light and colour clouds by the sun, moon, sunrise and sunset. */
@@ -106,6 +110,10 @@ public final class NimbusConfig {
 		this.windSpeed = clamp(this.windSpeed, 0.0, 10.0);
 		this.windDirection = ((this.windDirection % 360.0) + 360.0) % 360.0;
 		this.evolutionSpeed = clamp(this.evolutionSpeed, 0.0, 5.0);
+		this.windVariation = clamp(this.windVariation, 0.0, 1.0);
+		this.convergence = clamp(this.convergence, 0.0, 1.0);
+		if (Double.isNaN(this.windVariation)) this.windVariation = 0.5;
+		if (Double.isNaN(this.convergence)) this.convergence = 0.4;
 		this.stormFrequency = clamp(this.stormFrequency, 0.0, 1.0);
 		this.maxDistance = clamp(this.maxDistance, 256, 4096);
 		this.opacity = clamp(this.opacity, 0.2, 1.0);

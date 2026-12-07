@@ -27,10 +27,19 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			shot(context, world, "time set 12000", "tp @a 0 330 0 90 12", "4_sunset_above");
 			shot(context, world, "time set 18000", "tp @a 0 170 0 -60 -20", "5_night");
 			shot(context, world, "time set 6000", "tp @a 0 230 0 -60 0", "6_level");
+			// Same spot seen from straight above, 30 s apart: columns drift with their local wind.
+			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "6b_top_t0");
+			context.waitTicks(500);
+			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "6c_top_t30s");
 			world.getServer().runCommand("weather thunder");
 			context.waitTicks(200);
 			shot(context, world, "time set 6000", "tp @a 0 150 0 -60 -15", "7_thunder_below");
 			shot(context, world, "time set 6000", "tp @a 0 400 0 -60 25", "8_thunder_above");
+
+			// Worst case for the wind field: everything at maximum. The log must show J > 0.
+			setConfig(context, "windVariation", 1.0);
+			setConfig(context, "convergence", 1.0);
+			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "8b_top_max_wind");
 
 			context.setScreen(CloudScreenshotTest::configScreen);
 			context.waitTicks(5);
@@ -59,6 +68,19 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		} catch (ReflectiveOperationException e) {
 			return "unavailable: " + e;
 		}
+	}
+
+	private static void setConfig(ClientGameTestContext context, String field, double value) {
+		context.runOnClient(mc -> {
+			try {
+				Class<?> c = Class.forName("dev.nimbusclouds.client.config.NimbusConfig");
+				Object config = c.getMethod("get").invoke(null);
+				c.getField(field).setDouble(config, value);
+				c.getMethod("save").invoke(null);
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+		});
 	}
 
 	private static Screen configScreen() {

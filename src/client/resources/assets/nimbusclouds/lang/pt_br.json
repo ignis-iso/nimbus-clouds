@@ -15,5 +15,7 @@
 	"nimbusclouds.config.storms": "Células de tempestade",
 	"nimbusclouds.config.stormFrequency": "Frequência de tempestades",
 	"nimbusclouds.config.blocks": "%s blocos",
-	"nimbusclouds.config.reset": "Restaurar padrões"
+	"nimbusclouds.config.reset": "Restaurar padrões",
+	"nimbusclouds.config.windVariation": "Variação do vento",
+	"nimbusclouds.config.convergence": "Fusão das nuvens"
 }

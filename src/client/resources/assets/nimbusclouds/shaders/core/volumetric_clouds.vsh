@@ -15,6 +15,8 @@ layout(std140) uniform CloudInfo {
     vec4 LightDir;     // xyz: direction to the sun (or moon), w: strength
     vec4 SunsetColor;  // rgb: sunrise/sunset colour, w: amount
     vec4 SkyTint;      // rgb: hue of the sky, colours the shaded parts, w: mesh radius in blocks
+    ivec4 FlowGrid;    // local wind grid: x origin (cells), y spacing (cells), z nodes per side (0 = none), w byte offset
+    vec4 FlowTime;     // x: seconds since the mesh was built, yz: wind offset at the camera (for inside faces)
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -55,6 +57,25 @@ float hash(ivec3 p) {
     return float(h & 1023) / 1023.0;
 }
 
+// Local wind at a column, in blocks per second (bilinear between the grid nodes).
+vec2 flowNode(ivec2 n) {
+    int b = FlowGrid.w + (n.y * FlowGrid.z + n.x) * 2;
+    return vec2(float(fetchByte(b)), float(fetchByte(b + 1))) / 16.0;
+}
+
+vec2 flowAt(vec2 cell) {
+    if (FlowGrid.z < 2) {
+        return vec2(0.0);
+    }
+
+    vec2 g = (cell - float(FlowGrid.x)) / float(FlowGrid.y);
+    ivec2 i = clamp(ivec2(floor(g)), ivec2(0), ivec2(FlowGrid.z - 2));
+    vec2 f = clamp(g - vec2(i), 0.0, 1.0);
+    vec2 a = mix(flowNode(i), flowNode(i + ivec2(1, 0)), f.x);
+    vec2 b = mix(flowNode(i + ivec2(0, 1)), flowNode(i + ivec2(1, 1)), f.x);
+    return mix(a, b, f.y);
+}
+
 void main() {
     int quadVertex = gl_VertexIndex % 4;
     int base = (gl_VertexIndex / 4) * 8;
@@ -76,6 +97,8 @@ void main() {
 
     vec3 faceCorner = corner(direction * 4 + (inside ? 3 - quadVertex : quadVertex));
     vec3 pos = (faceCorner + vec3(cellX, cellY, cellZ)) * CellSize.xyz + CloudOffset.xyz;
+    // Whole columns move together (sampled at the column centre), so voxels never tear apart.
+    pos.xz += inside ? FlowTime.yz : flowAt(vec2(cellX, cellZ) + 0.5) * FlowTime.x;
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
     vertexDistance = fog_spherical_distance(pos);
     // Keep clouds crisp most of the way out, then fade them into the sky before the mesh ends.

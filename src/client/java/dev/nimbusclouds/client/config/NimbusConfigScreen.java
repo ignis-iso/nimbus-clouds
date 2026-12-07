@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
 
 /** In-game settings screen, opened from Mod Menu or with the /nimbusclouds command. */
 public final class NimbusConfigScreen extends Screen {
-	private static final int ROW_HEIGHT = 24;
+	private static final int ROW_HEIGHT = 22;
 	private static final int COLUMN_WIDTH = 155;
 	private final @Nullable Screen parent;
 	private int row;
@@ -39,6 +39,8 @@ public final class NimbusConfigScreen extends Screen {
 		this.add(slider("cellHeight", 2, 8, c.cellHeight, v -> c.cellHeight = (int) Math.round(v), NimbusConfigScreen::blocks));
 		this.add(slider("windSpeed", 0.0, 10.0, c.windSpeed, v -> c.windSpeed = Math.round(v * 10.0) / 10.0, v -> Component.literal(String.format("%.1f m/s", v))));
 		this.add(slider("windDirection", 0.0, 359.0, c.windDirection, v -> c.windDirection = Math.round(v), v -> Component.literal(Math.round(v) + "°")));
+		this.add(slider("windVariation", 0.0, 1.0, c.windVariation, v -> c.windVariation = Math.round(v * 20.0) / 20.0, NimbusConfigScreen::percent));
+		this.add(slider("convergence", 0.0, 1.0, c.convergence, v -> c.convergence = Math.round(v * 20.0) / 20.0, NimbusConfigScreen::percent));
 		this.add(slider("evolutionSpeed", 0.0, 5.0, c.evolutionSpeed, v -> c.evolutionSpeed = Math.round(v * 10.0) / 10.0, v -> Component.literal(String.format("%.1f×", v))));
 		this.add(slider("opacity", 0.2, 1.0, c.opacity, v -> c.opacity = v, NimbusConfigScreen::percent));
 		this.add(toggle("storms", c.storms, v -> c.storms = v));
@@ -57,7 +59,7 @@ public final class NimbusConfigScreen extends Screen {
 		int column = this.row % 2;
 		int line = this.row / 2;
 		widget.setX(this.width / 2 - COLUMN_WIDTH - 5 + column * (COLUMN_WIDTH + 10));
-		widget.setY(36 + line * ROW_HEIGHT);
+		widget.setY(30 + line * ROW_HEIGHT);
 		widget.setWidth(COLUMN_WIDTH);
 		this.addRenderableWidget(widget);
 		this.row++;
@@ -94,7 +96,7 @@ public final class NimbusConfigScreen extends Screen {
 	@Override
 	public void extractRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float a) {
 		super.extractRenderState(graphics, mouseX, mouseY, a);
-		graphics.centeredText(this.font, this.title, this.width / 2, 15, 0xFFFFFFFF);
+		graphics.centeredText(this.font, this.title, this.width / 2, 12, 0xFFFFFFFF);
 	}
 
 	@Override

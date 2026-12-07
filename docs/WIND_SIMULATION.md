@@ -1,6 +1,11 @@
 # Simulação de vento — estudo de design
 
-> Status: proposta, nada implementado. Objetivo do usuário: nuvens que andam em direções
+> Status: **fase 1 implementada** (`WindField`, `FlowGrid`, opções "Variação do vento" e "Fusão das
+> nuvens"). Amplitudes finais, medidas no teste: `MAX_SWIRL = 260`, `MAX_CONVERGENCE = 150`. Com os
+> padrões, o vento local fica entre 0 e 1,8 bloco/s e J entre 0,67 e 1,38; com tudo no máximo, vento até
+> 4,4 blocos/s e J ≥ 0,17 (nunca dobra). Fases 2 a 4 continuam como proposta.
+>
+> Status original: proposta. Objetivo do usuário: nuvens que andam em direções
 > diferentes, desviam de montanhas e construções e, se possível, se fundem.
 >
 > APIs do Minecraft 26.3 e do Fabric API 0.169 citadas aqui foram conferidas nas fontes

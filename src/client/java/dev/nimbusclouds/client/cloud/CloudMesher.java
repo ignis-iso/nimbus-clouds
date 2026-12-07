@@ -51,7 +51,15 @@ public final class CloudMesher {
 	private CloudMesher() {
 	}
 
-	public record Mesh(CloudShape shape, int centerX, int centerZ, int radius, byte[] faces, int faceCount) {
+	/**
+	 * @param faces      face data, followed by the flow grid's velocities at {@code flowOffset}
+	 * @param flow       local wind around this mesh, or null when the wind is uniform
+	 * @param flowOffset byte offset of the flow grid in {@code faces}
+	 * @param byteLength bytes of {@code faces} to upload
+	 */
+	public record Mesh(
+		CloudShape shape, int centerX, int centerZ, int radius, byte[] faces, int faceCount, FlowGrid flow, int flowOffset, int byteLength
+	) {
 	}
 
 	/** Column offsets inside the circle, packed as (dx, dz) shorts, sorted by distance from the centre. */
@@ -117,13 +125,17 @@ public final class CloudMesher {
 	public static Mesh build(CloudShape shape, int centerX, int centerZ, int radius) {
 		final int r = Math.max(1, Math.min(MAX_RADIUS, radius));
 		CloudField field = new CloudField(shape);
+		FlowGrid flow = shape.hasWind()
+			? FlowGrid.build(new WindField(shape.seed(), shape.windVariation(), shape.convergence()), shape, centerX, centerZ, r)
+			: null;
 		Grid grid = new Grid(r);
 		int r2 = (r + 1) * (r + 1);
 		POOL.submit(() -> IntStream.rangeClosed(-r - 1, r + 1).parallel().forEach(dz -> {
+			double[] scratch = new double[5];
 			for (int dx = -r - 1; dx <= r + 1; dx++) {
 				if (dx * dx + dz * dz <= r2) {
 					int i = grid.index(dx, dz);
-					grid.masks[i] = field.column(centerX + dx, centerZ + dz, grid.storms, i);
+					grid.masks[i] = field.column(centerX + dx, centerZ + dz, grid.storms, i, flow, centerX, centerZ, scratch);
 				}
 			}
 		})).join();
@@ -154,14 +166,20 @@ public final class CloudMesher {
 			total += part.count;
 		}
 
-		byte[] faces = new byte[Math.max(BYTES_PER_FACE, total * BYTES_PER_FACE)];
+		int flowOffset = total * BYTES_PER_FACE;
+		int byteLength = flowOffset + (flow == null ? 0 : flow.byteLength());
+		byte[] faces = new byte[Math.max(BYTES_PER_FACE, byteLength)];
 		int pos = 0;
 		for (FaceWriter part : parts) {
 			System.arraycopy(part.data, 0, faces, pos, part.count * BYTES_PER_FACE);
 			pos += part.count * BYTES_PER_FACE;
 		}
 
-		return new Mesh(shape, centerX, centerZ, r, faces, total);
+		if (flow != null) {
+			flow.writeBytes(faces, flowOffset);
+		}
+
+		return new Mesh(shape, centerX, centerZ, r, faces, total, flow, flowOffset, byteLength);
 	}
 
 	private static void emitColumn(Grid grid, FaceWriter out, int dx, int dz, float[] light) {
@@ -254,11 +272,12 @@ public final class CloudMesher {
 
 		CloudField field = new CloudField(mesh.shape());
 		byte[] storm = new byte[1];
+		double[] scratch = new double[5];
 		for (int dz = -1; dz <= 1; dz++) {
 			for (int dx = -1; dx <= 1; dx++) {
 				int x = camX + dx;
 				int z = camZ + dz;
-				long column = field.column(mesh.centerX() + x, mesh.centerZ() + z, storm, 0);
+				long column = field.column(mesh.centerX() + x, mesh.centerZ() + z, storm, 0, mesh.flow(), mesh.centerX(), mesh.centerZ(), scratch);
 				for (int y = Math.max(0, camY - 1); y <= Math.min(mesh.shape().layers() - 1, camY + 1); y++) {
 					if ((column >>> y & 1L) != 0L) {
 						for (int dir = 0; dir < 6; dir++) {

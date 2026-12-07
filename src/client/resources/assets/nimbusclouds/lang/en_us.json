@@ -15,5 +15,7 @@
 	"nimbusclouds.config.storms": "Storm cells",
 	"nimbusclouds.config.stormFrequency": "Storm frequency",
 	"nimbusclouds.config.blocks": "%s blocks",
-	"nimbusclouds.config.reset": "Reset to defaults"
+	"nimbusclouds.config.reset": "Reset to defaults",
+	"nimbusclouds.config.windVariation": "Wind variation",
+	"nimbusclouds.config.convergence": "Cloud merging"
 }

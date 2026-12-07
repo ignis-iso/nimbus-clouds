@@ -47,10 +47,29 @@ public final class CloudField {
 	 * @return bit {@code y} is set when layer {@code y} is filled
 	 */
 	public long column(int cellX, int cellZ, byte[] stormOut, int index) {
+		return this.column(cellX, cellZ, stormOut, index, null, 0, 0, null);
+	}
+
+	/**
+	 * Same as {@link #column(int, int, byte[], int)}, with local wind: the column is looked up where
+	 * the wind has carried it from, and grows where the air converges (that is what merges clouds).
+	 *
+	 * @param flow    wind around the mesh, or null for the uniform wind only
+	 * @param centerX the cell the flow grid is centred on
+	 * @param scratch at least 5 doubles, reused to avoid allocation; may be null when flow is null
+	 */
+	public long column(int cellX, int cellZ, byte[] stormOut, int index, FlowGrid flow, int centerX, int centerZ, double[] scratch) {
 		CloudShape s = this.shape;
 		double bx = (cellX + 0.5) * s.cellWidth();
 		double bz = (cellZ + 0.5) * s.cellWidth();
 		double t = s.time();
+		double compression = 0.0;
+		if (flow != null) {
+			flow.sample(cellX - centerX + 0.5, cellZ - centerZ + 0.5, scratch);
+			bx -= scratch[0];
+			bz -= scratch[1];
+			compression = Math.max(-0.35, Math.min(0.35, scratch[4] - 1.0));
+		}
 
 		double macro = this.coverageNoise.fbm2(bx / 3000.0 + 311.7, bz / 3000.0 - 73.3, t * 0.15, 2);
 		double n = this.coverageNoise.fbm2(bx / 270.0, bz / 270.0, t, 4);
@@ -66,6 +85,8 @@ public final class CloudField {
 				strength = Math.max(strength, storm * (0.6 + 0.4 * n01));
 			}
 		}
+
+		strength += s.convergence() * 2.5 * compression;
 
 		if (stormOut != null) {
 			stormOut[index] = (byte) Math.round(storm * 3.0);
