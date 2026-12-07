@@ -15,6 +15,9 @@ import dev.nimbusclouds.client.cloud.CloudShape;
 import dev.nimbusclouds.client.cloud.FlowGrid;
 import dev.nimbusclouds.client.config.NimbusConfig;
 import dev.nimbusclouds.client.mixin.BiomeManagerAccessor;
+import dev.nimbusclouds.client.terrain.TerrainContext;
+import dev.nimbusclouds.client.terrain.TerrainGrid;
+import dev.nimbusclouds.client.terrain.TerrainHeightCache;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -55,6 +58,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** The sun's direction is baked into the mesh (self-shadowing); rebuild when it moves this much. */
 	private static final double LIGHT_STEP_DEGREES = 2.0;
 	private static final double EVOLUTION_STEP_SECONDS = 10.0;
+	/** Newly loaded terrain eases its effect in over this long, so clouds never pop. */
+	private static final long TERRAIN_FADE_IN_MILLIS = 20_000L;
 	private static final int INSIDE_BYTES = 6 * 27 * CloudMesher.BYTES_PER_FACE;
 
 	private @Nullable MappableRingBuffer ubo;
@@ -146,9 +151,19 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			|| Math.abs(camCellZ - current.centerZ()) * shape.cellWidth() > REBUILD_DRIFT_BLOCKS;
 		if (stale && this.pending == null) {
 			int revision = NimbusConfig.revision();
+			// Heights are copied here, on the render thread; the heavy terrain work happens on the worker.
+			TerrainGrid terrainGrid = config.terrainInteraction
+				? TerrainHeightCache.INSTANCE.snapshot(cameraPos.x, cameraPos.z, radius * (double) shape.cellWidth() + TerrainContext.PART_WIDTH, TERRAIN_FADE_IN_MILLIS)
+				: TerrainGrid.EMPTY;
+			// Where cloud space sat over the world when this mesh's wind step began.
+			double windOffsetX = Math.cos(windAngle) * config.windSpeed * shape.windTime();
+			double windOffsetZ = Math.sin(windAngle) * config.windSpeed * shape.windTime();
 			this.pending = CompletableFuture.supplyAsync(() -> {
 				long start = System.nanoTime();
-				CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius);
+				TerrainContext terrain = terrainGrid.isEmpty()
+					? null
+					: TerrainContext.create(terrainGrid, windOffsetX, windOffsetZ, cloudBottom, shape.thickness());
+				CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius, terrain);
 				this.lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
 				return built;
 			}, this.worker);
@@ -421,7 +436,62 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		return "faces=" + this.meshFaces + " inside=" + this.insideFaces + " pending=" + (this.pending != null) + " failed=" + this.failed
 			+ (m == null ? " mesh=none" : " center=" + m.centerX() + "," + m.centerZ() + " radius=" + m.radius() + " shape=" + m.shape())
 			+ (m != null && m.flow() != null ? " " + m.flow().stats() : "")
+			+ (m != null && m.terrain() != null ? " terrain=" + m.terrain().describe() : " terrain=none")
 			+ " buildMs=" + this.lastBuildMillis + " lastPrepare=" + this.lastPrepareInfo;
+	}
+
+	/**
+	 * Debugging aid: writes a top-down map of the current mesh's clouds over a square of the world.
+	 * Brightness is cloud top height, yellow means the base was lifted, red marks ground that reaches the clouds.
+	 */
+	public void writeTopMap(java.nio.file.Path file, int worldX0, int worldZ0, int sizeBlocks) throws java.io.IOException {
+		CloudMesher.Mesh m = this.mesh;
+		if (m == null) {
+			return;
+		}
+
+		CloudShape shape = m.shape();
+		NimbusConfig config = NimbusConfig.get();
+		double angle = Math.toRadians(config.windDirection);
+		double offX = Math.cos(angle) * config.windSpeed * shape.windTime();
+		double offZ = Math.sin(angle) * config.windSpeed * shape.windTime();
+		int w = shape.cellWidth();
+		int cells = sizeBlocks / w;
+		int scale = 4;
+		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(cells * scale, cells * scale, java.awt.image.BufferedImage.TYPE_INT_RGB);
+		dev.nimbusclouds.client.cloud.CloudField field = new dev.nimbusclouds.client.cloud.CloudField(shape);
+		double[] scratch = new double[dev.nimbusclouds.client.cloud.CloudField.SCRATCH];
+		byte[] storm = new byte[1];
+		for (int j = 0; j < cells; j++) {
+			for (int i = 0; i < cells; i++) {
+				double worldX = worldX0 + (i + 0.5) * w;
+				double worldZ = worldZ0 + (j + 0.5) * w;
+				int cellX = (int) Math.floor((worldX - offX) / w);
+				int cellZ = (int) Math.floor((worldZ - offZ) / w);
+				long mask = field.column(cellX, cellZ, storm, 0, m.flow(), m.centerX(), m.centerZ(), m.terrain(), scratch);
+				int rgb;
+				if (mask == 0L) {
+					rgb = 0x6688CC;
+				} else {
+					int top = 63 - Long.numberOfLeadingZeros(mask);
+					int bottom = Long.numberOfTrailingZeros(mask);
+					int v = 90 + 165 * top / shape.layers();
+					rgb = bottom > 0 ? (v << 16 | v << 8 | v / 3) : (v << 16 | v << 8 | v);
+				}
+
+				if (m.terrain() != null && m.terrain().grid().height(worldX, worldZ) > m.terrain().baseY() - 6.0) {
+					rgb = (rgb >> 1 & 0x7F7F7F) + 0x800000;
+				}
+
+				for (int dy = 0; dy < scale; dy++) {
+					for (int dx = 0; dx < scale; dx++) {
+						image.setRGB(i * scale + dx, j * scale + dy, rgb);
+					}
+				}
+			}
+		}
+
+		javax.imageio.ImageIO.write(image, "png", file.toFile());
 	}
 
 	private String lastPrepareInfo = "never";

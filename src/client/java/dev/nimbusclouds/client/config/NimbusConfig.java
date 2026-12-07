@@ -53,6 +53,8 @@ public final class NimbusConfig {
 	public boolean storms = true;
 	/** How common storm cells are, 0..1. Thunder makes them more common. */
 	public double stormFrequency = 0.35;
+	/** Clouds climb over hills, form caps over them and part around peaks taller than they can climb. */
+	public boolean terrainInteraction = true;
 	/** Cap on cloud view distance, in blocks. The vanilla "Cloud Distance" option also applies. */
 	public int maxDistance = 1280;
 	/** Opacity multiplier for clouds, 0.2..1. */

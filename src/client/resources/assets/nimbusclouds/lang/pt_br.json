@@ -17,5 +17,6 @@
 	"nimbusclouds.config.blocks": "%s blocos",
 	"nimbusclouds.config.reset": "Restaurar padrões",
 	"nimbusclouds.config.windVariation": "Variação do vento",
-	"nimbusclouds.config.convergence": "Fusão das nuvens"
+	"nimbusclouds.config.convergence": "Fusão das nuvens",
+	"nimbusclouds.config.terrainInteraction": "Nuvens desviam do terreno"
 }

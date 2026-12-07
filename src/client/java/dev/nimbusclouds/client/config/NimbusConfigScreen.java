@@ -1,5 +1,7 @@
 package dev.nimbusclouds.client.config;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.DoubleConsumer;
 import java.util.function.DoubleFunction;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -15,9 +17,11 @@ import org.jspecify.annotations.Nullable;
 /** In-game settings screen, opened from Mod Menu or with the /nimbusclouds command. */
 public final class NimbusConfigScreen extends Screen {
 	private static final int ROW_HEIGHT = 22;
+	private static final int TOP = 30;
 	private static final int COLUMN_WIDTH = 155;
 	private final @Nullable Screen parent;
-	private int row;
+	private final List<AbstractWidget> options = new ArrayList<>();
+	private int top = TOP;
 
 	public NimbusConfigScreen(@Nullable Screen parent) {
 		super(Component.translatable("nimbusclouds.config.title"));
@@ -27,7 +31,7 @@ public final class NimbusConfigScreen extends Screen {
 	@Override
 	protected void init() {
 		NimbusConfig c = NimbusConfig.get();
-		this.row = 0;
+		this.options.clear();
 
 		this.add(toggle("enabled", c.enabled, v -> c.enabled = v));
 		this.add(toggle("sunLighting", c.sunLighting, v -> c.sunLighting = v));
@@ -45,8 +49,10 @@ public final class NimbusConfigScreen extends Screen {
 		this.add(slider("opacity", 0.2, 1.0, c.opacity, v -> c.opacity = v, NimbusConfigScreen::percent));
 		this.add(toggle("storms", c.storms, v -> c.storms = v));
 		this.add(slider("stormFrequency", 0.0, 1.0, c.stormFrequency, v -> c.stormFrequency = v, NimbusConfigScreen::percent));
+		this.add(toggle("terrainInteraction", c.terrainInteraction, v -> c.terrainInteraction = v));
 
 		int bottom = this.height - 28;
+		this.layoutOptions(bottom - 4);
 		this.addRenderableWidget(Button.builder(Component.translatable("nimbusclouds.config.reset"), b -> {
 			NimbusConfig.resetToDefaults();
 			this.rebuildWidgets();
@@ -56,13 +62,28 @@ public final class NimbusConfigScreen extends Screen {
 	}
 
 	private void add(AbstractWidget widget) {
-		int column = this.row % 2;
-		int line = this.row / 2;
-		widget.setX(this.width / 2 - COLUMN_WIDTH - 5 + column * (COLUMN_WIDTH + 10));
-		widget.setY(30 + line * ROW_HEIGHT);
-		widget.setWidth(COLUMN_WIDTH);
+		this.options.add(widget);
 		this.addRenderableWidget(widget);
-		this.row++;
+	}
+
+	/** Two columns; rows tighten (down to slightly shorter widgets) when the window is small. */
+	private void layoutOptions(int limit) {
+		int rows = (this.options.size() + 1) / 2;
+		int rowHeight = ROW_HEIGHT;
+		this.top = TOP;
+		if (this.top + rows * rowHeight > limit) {
+			this.top = TOP - 8;
+			rowHeight = Math.max(18, Math.min(ROW_HEIGHT, (limit - this.top) / rows));
+		}
+
+		int widgetHeight = Math.min(20, rowHeight - 2);
+		for (int i = 0; i < this.options.size(); i++) {
+			AbstractWidget widget = this.options.get(i);
+			widget.setX(this.width / 2 - COLUMN_WIDTH - 5 + i % 2 * (COLUMN_WIDTH + 10));
+			widget.setY(this.top + i / 2 * rowHeight);
+			widget.setWidth(COLUMN_WIDTH);
+			widget.setHeight(widgetHeight);
+		}
 	}
 
 	private static Component label(String key) {
@@ -96,7 +117,7 @@ public final class NimbusConfigScreen extends Screen {
 	@Override
 	public void extractRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float a) {
 		super.extractRenderState(graphics, mouseX, mouseY, a);
-		graphics.centeredText(this.font, this.title, this.width / 2, 12, 0xFFFFFFFF);
+		graphics.centeredText(this.font, this.title, this.width / 2, this.top - 18, 0xFFFFFFFF);
 	}
 
 	@Override

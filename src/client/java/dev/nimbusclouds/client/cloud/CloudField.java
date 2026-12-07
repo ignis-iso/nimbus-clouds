@@ -1,5 +1,8 @@
 package dev.nimbusclouds.client.cloud;
 
+import dev.nimbusclouds.client.terrain.TerrainContext;
+import dev.nimbusclouds.client.terrain.TerrainGrid;
+
 /**
  * The cloud density model. For a column of voxels it answers which layers are filled
  * (one bit per layer) and how stormy the column is. Thread-safe: it has no mutable state.
@@ -11,6 +14,9 @@ package dev.nimbusclouds.client.cloud;
  * field forms storm cells that grow into tall, dark towers.
  */
 public final class CloudField {
+	/** Size of the scratch array {@link #column} needs. */
+	public static final int SCRATCH = 8;
+
 	/** Height of the strongest normal cloud, in multiples of the configured thickness. */
 	public static final double MAX_HEIGHT_FACTOR = 1.85;
 
@@ -47,7 +53,7 @@ public final class CloudField {
 	 * @return bit {@code y} is set when layer {@code y} is filled
 	 */
 	public long column(int cellX, int cellZ, byte[] stormOut, int index) {
-		return this.column(cellX, cellZ, stormOut, index, null, 0, 0, null);
+		return this.column(cellX, cellZ, stormOut, index, null, 0, 0, null, null);
 	}
 
 	/**
@@ -56,12 +62,17 @@ public final class CloudField {
 	 *
 	 * @param flow    wind around the mesh, or null for the uniform wind only
 	 * @param centerX the cell the flow grid is centred on
-	 * @param scratch at least 5 doubles, reused to avoid allocation; may be null when flow is null
+	 * @param terrain terrain the clouds react to (climb hills, form caps, part around peaks), or null
+	 * @param scratch at least {@link #SCRATCH} doubles, reused to avoid allocation; may be null when flow and terrain are null
 	 */
-	public long column(int cellX, int cellZ, byte[] stormOut, int index, FlowGrid flow, int centerX, int centerZ, double[] scratch) {
+	public long column(
+		int cellX, int cellZ, byte[] stormOut, int index, FlowGrid flow, int centerX, int centerZ, TerrainContext terrain, double[] scratch
+	) {
 		CloudShape s = this.shape;
-		double bx = (cellX + 0.5) * s.cellWidth();
-		double bz = (cellZ + 0.5) * s.cellWidth();
+		double cloudX = (cellX + 0.5) * s.cellWidth();
+		double cloudZ = (cellZ + 0.5) * s.cellWidth();
+		double bx = cloudX;
+		double bz = cloudZ;
 		double t = s.time();
 		double compression = 0.0;
 		if (flow != null) {
@@ -69,6 +80,42 @@ public final class CloudField {
 			bx -= scratch[0];
 			bz -= scratch[1];
 			compression = Math.max(-0.35, Math.min(0.35, scratch[4] - 1.0));
+		}
+
+		// Terrain is fixed in the world while the clouds drift: look it up where this column is right now.
+		double ground = TerrainGrid.UNKNOWN;
+		double hills = TerrainGrid.UNKNOWN;
+		double ring = 0.0;
+		double nearPeak = 0.0;
+		if (terrain != null) {
+			double worldX = cloudX + terrain.windOffsetX();
+			double worldZ = cloudZ + terrain.windOffsetZ();
+			if (terrain.obstacles() != null) {
+				terrain.obstacles().sample(worldX, worldZ, scratch, 5);
+				double distance = scratch[5];
+				// Terrain is known per chunk: a ragged edge hides the 16-block grid.
+				double edge = TerrainContext.CLEARANCE + 10.0 * (1.0 + this.stormNoise.noise2(worldX / 22.0, worldZ / 22.0));
+				if (distance < edge) {
+					if (stormOut != null) {
+						stormOut[index] = 0;
+					}
+
+					return 0L;
+				}
+
+				nearPeak = 1.0 - smoothstep(edge, edge + 28.0, distance);
+				if (distance < TerrainContext.PART_WIDTH) {
+					// Part around the peak: near it, use the cloud that would have been over the peak,
+					// so clouds squeeze into a ring instead of vanishing (they open in front, close behind).
+					ring = 1.0 - distance / TerrainContext.PART_WIDTH;
+					ring *= ring;
+					bx -= scratch[6] * TerrainContext.PART_PUSH * ring;
+					bz -= scratch[7] * TerrainContext.PART_PUSH * ring;
+				}
+			}
+
+			ground = terrain.grid().height(worldX, worldZ);
+			hills = terrain.grid().liftHeight(worldX, worldZ);
 		}
 
 		double macro = this.coverageNoise.fbm2(bx / 3000.0 + 311.7, bz / 3000.0 - 73.3, t * 0.15, 2);
@@ -87,6 +134,11 @@ public final class CloudField {
 		}
 
 		strength += s.convergence() * 2.5 * compression;
+		if (terrain != null) {
+			// Squeezed air around a peak makes a denser rim; hills just below the base grow cloud caps.
+			strength += 0.25 * ring - 0.7 * nearPeak;
+			strength += 0.35 * smoothstep(terrain.baseY() - 56.0, terrain.baseY() - 6.0, ground);
+		}
 
 		if (stormOut != null) {
 			stormOut[index] = (byte) Math.round(storm * 3.0);
@@ -122,6 +174,30 @@ public final class CloudField {
 
 				mask |= 1L << y;
 			}
+		}
+
+		if (terrain != null && mask != 0L) {
+			mask = this.fitOverTerrain(terrain, mask, ground, hills);
+		}
+
+		return mask;
+	}
+
+	/** Lifts the cloud deck over hills and cuts away anything still too close to the ground. */
+	private long fitOverTerrain(TerrainContext terrain, long mask, double ground, double hills) {
+		CloudShape s = this.shape;
+		int h = s.cellHeight();
+		long allLayers = (1L << s.layers()) - 1L;
+		double climb = hills + TerrainContext.CLEARANCE - terrain.baseY();
+		if (climb > 0.0) {
+			int lift = (int) Math.round(Math.min(terrain.maxLift(), climb) / h);
+			mask = lift >= 63 ? 0L : (mask << lift) & allLayers;
+		}
+
+		double above = ground + TerrainContext.CLEARANCE - terrain.baseY();
+		if (above > 0.0) {
+			int lowest = (int) Math.ceil(above / h);
+			mask = lowest >= 63 ? 0L : mask & ~((1L << lowest) - 1L);
 		}
 
 		return mask;

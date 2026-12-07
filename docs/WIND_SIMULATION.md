@@ -3,7 +3,15 @@
 > Status: **fase 1 implementada** (`WindField`, `FlowGrid`, opções "Variação do vento" e "Fusão das
 > nuvens"). Amplitudes finais, medidas no teste: `MAX_SWIRL = 260`, `MAX_CONVERGENCE = 150`. Com os
 > padrões, o vento local fica entre 0 e 1,8 bloco/s e J entre 0,67 e 1,38; com tudo no máximo, vento até
-> 4,4 blocos/s e J ≥ 0,17 (nunca dobra). Fases 2 a 4 continuam como proposta.
+> 4,4 blocos/s e J ≥ 0,17 (nunca dobra).
+>
+> **Fase 2 implementada** (`terrain/TerrainHeightCache`, `TerrainGrid`, `TerrainContext`, opção "Nuvens desviam
+> do terreno"). Diferenças em relação à proposta: as alturas ficam em células de 4×4 blocos (16 por chunk), não
+> uma por chunk, porque com uma por chunk uma torre de 48 blocos abria um buraco de uns 150. A elevação usa
+> cones propagados em duas passadas (sem raio máximo) e alturas limitadas ao teto que o deck alcança, para não
+> haver borda quadrada. A borda do corte em volta dos picos tem ruído e a nuvem afina perto dela. A capa sobre
+> morros usa a altura real do chão, não a suavizada. Custo medido: +20 a 40 ms por reconstrução. Fases 3 e 4
+> continuam como proposta.
 >
 > Status original: proposta. Objetivo do usuário: nuvens que andam em direções
 > diferentes, desviam de montanhas e construções e, se possível, se fundem.

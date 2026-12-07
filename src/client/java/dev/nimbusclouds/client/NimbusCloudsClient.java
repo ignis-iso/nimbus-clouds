@@ -4,7 +4,10 @@ import com.mojang.brigadier.Command;
 import dev.nimbusclouds.client.config.NimbusConfig;
 import dev.nimbusclouds.client.config.NimbusConfigScreen;
 import dev.nimbusclouds.client.render.NimbusPipelines;
+import dev.nimbusclouds.client.terrain.TerrainHeightCache;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.minecraft.client.Minecraft;
@@ -14,6 +17,9 @@ public final class NimbusCloudsClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		NimbusConfig.load();
 		NimbusPipelines.init();
+		// Clouds read terrain heights from what the client has loaded (see TerrainHeightCache).
+		ClientChunkEvents.CHUNK_LOAD.register(TerrainHeightCache.INSTANCE::onChunkLoad);
+		ClientTickEvents.END_CLIENT_TICK.register(TerrainHeightCache.INSTANCE::onEndTick);
 
 		// /nimbusclouds opens the settings screen, for players without Mod Menu.
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(

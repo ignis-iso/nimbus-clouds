@@ -17,5 +17,6 @@
 	"nimbusclouds.config.blocks": "%s blocks",
 	"nimbusclouds.config.reset": "Reset to defaults",
 	"nimbusclouds.config.windVariation": "Wind variation",
-	"nimbusclouds.config.convergence": "Cloud merging"
+	"nimbusclouds.config.convergence": "Cloud merging",
+	"nimbusclouds.config.terrainInteraction": "Clouds avoid terrain"
 }

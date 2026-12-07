@@ -31,6 +31,32 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "6b_top_t0");
 			context.waitTicks(500);
 			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "6c_top_t30s");
+
+			// Terrain: a tower far taller than the clouds (they part around it) and a hill reaching
+			// into the cloud layer (the deck climbs over it). Base of the clouds is at about y=192.
+			// /forceload takes at most 256 chunks at a time.
+			world.getServer().runCommand("forceload add 48 -32 112 32");
+			world.getServer().runCommand("forceload add -184 -80 -24 80");
+			fill(world, 56, -64, -24, 104, 320, 24, "stone");
+			for (int y = -64; y <= 216; y += 8) {
+				int half = y < 100 ? 72 : 72 - (y - 100) * 64 / 116;
+				fill(world, -104 - half, y, -half, -104 + half, Math.min(216, y + 7), half, "grass_block");
+			}
+
+			// Fly past both so the client loads (and remembers) all their chunks.
+			world.getServer().runCommand("tp @a -104 250 0");
+			context.waitTicks(80);
+			world.getServer().runCommand("tp @a 80 250 0");
+			context.waitTicks(80);
+			setConfig(context, "coverage", 0.65);
+			// Changed chunks ease into the clouds over 20 s, then the next rebuild picks them up.
+			context.waitTicks(560);
+			terrainShots(context, world, "");
+			setFlag(context, "terrainInteraction", false);
+			terrainShots(context, world, "_off");
+			setFlag(context, "terrainInteraction", true);
+			setConfig(context, "coverage", 0.5);
+
 			world.getServer().runCommand("weather thunder");
 			context.waitTicks(200);
 			shot(context, world, "time set 6000", "tp @a 0 150 0 -60 -15", "7_thunder_below");
@@ -57,7 +83,7 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		context.waitTicks(60);
 		context.takeScreenshot(name);
 		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " cloudStatus=" + mc.options.cloudStatus().get()
-			+ " range=" + mc.options.cloudRange().get() + " " + rendererState()));
+			+ " range=" + mc.options.cloudRange().get() + " rd=" + mc.options.renderDistance().get() + " " + rendererState()));
 	}
 
 	private static String rendererState() {
@@ -68,6 +94,63 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		} catch (ReflectiveOperationException e) {
 			return "unavailable: " + e;
 		}
+	}
+
+	/** Tower to the east (x 56..104), hill to the west (x -176..-32), both around z 0. */
+	private static void terrainShots(ClientGameTestContext context, TestSingleplayerContext world, String suffix) {
+		context.runOnClient(mc -> mc.options.renderDistance().set(12));
+		farShot(context, world, "tp @a -20 430 190 180 45", "10_terrain_above" + suffix);
+		farShot(context, world, "tp @a -60 150 200 160 6", "11_terrain_below" + suffix);
+		farShot(context, world, "tp @a 230 170 30 80 4", "12_tower" + suffix);
+		context.runOnClient(mc -> mc.options.renderDistance().set(5));
+		topMap(context, "map" + suffix);
+	}
+
+	/** Top-down map of the cloud columns over the test terrain (x -300..212, z -256..256). */
+	private static void topMap(ClientGameTestContext context, String name) {
+		context.runOnClient(mc -> {
+			try {
+				Class<?> c = Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer");
+				Object instance = c.getField("INSTANCE").get(null);
+				java.nio.file.Path dir = mc.gameDirectory.toPath().resolve("screenshots");
+				java.nio.file.Files.createDirectories(dir);
+				c.getMethod("writeTopMap", java.nio.file.Path.class, int.class, int.class, int.class)
+					.invoke(instance, dir.resolve(name + ".png"), -300, -256, 512);
+			} catch (ReflectiveOperationException | java.io.IOException e) {
+				throw new RuntimeException(e);
+			}
+		});
+	}
+
+	/** Like {@link #shot} at noon, but with a fixed wait: far chunks can take longer than waitForChunksRender allows. */
+	private static void farShot(ClientGameTestContext context, TestSingleplayerContext world, String tp, String name) {
+		world.getServer().runCommand("time set 6000");
+		world.getServer().runCommand(tp);
+		context.waitTicks(200);
+		context.takeScreenshot(name);
+		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " rd=" + mc.options.renderDistance().get() + " " + rendererState()));
+	}
+
+	/** /fill in slabs small enough for the command's block limit. */
+	private static void fill(TestSingleplayerContext world, int x1, int y1, int z1, int x2, int y2, int z2, String block) {
+		int area = (x2 - x1 + 1) * (z2 - z1 + 1);
+		int step = Math.max(1, 32_000 / area);
+		for (int y = y1; y <= y2; y += step) {
+			world.getServer().runCommand("fill " + x1 + " " + y + " " + z1 + " " + x2 + " " + Math.min(y2, y + step - 1) + " " + z2 + " " + block);
+		}
+	}
+
+	private static void setFlag(ClientGameTestContext context, String field, boolean value) {
+		context.runOnClient(mc -> {
+			try {
+				Class<?> c = Class.forName("dev.nimbusclouds.client.config.NimbusConfig");
+				Object config = c.getMethod("get").invoke(null);
+				c.getField(field).setBoolean(config, value);
+				c.getMethod("save").invoke(null);
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+		});
 	}
 
 	private static void setConfig(ClientGameTestContext context, String field, double value) {
