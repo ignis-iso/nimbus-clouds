@@ -1,0 +1,12 @@
+{
+	"schemaVersion": 1,
+	"id": "nimbusclouds-test",
+	"version": "1.0.0",
+	"name": "Nimbus Clouds test",
+	"environment": "*",
+	"entrypoints": {
+		"fabric-client-gametest": [
+			"dev.nimbusclouds.test.CloudScreenshotTest"
+		]
+	}
+}

@@ -1,0 +1,15 @@
+{
+	"required": true,
+	"package": "dev.nimbusclouds.client.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"BiomeManagerAccessor",
+		"CloudRendererMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

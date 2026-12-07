@@ -1,0 +1,127 @@
+package dev.nimbusclouds.client.config;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import net.fabricmc.loader.api.FabricLoader;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * User settings, stored as JSON in config/nimbusclouds.json.
+ * Every field is clamped by {@link #sanitize()} so a hand-edited file can never break rendering.
+ */
+public final class NimbusConfig {
+	private static final Logger LOGGER = LoggerFactory.getLogger("nimbusclouds");
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+	private static final Path PATH = FabricLoader.getInstance().getConfigDir().resolve("nimbusclouds.json");
+
+	private static NimbusConfig instance = new NimbusConfig();
+	/** Bumped on every change so the renderer knows it must rebuild the cloud mesh. */
+	private static int revision = 0;
+
+	/** Master switch: when off, vanilla clouds are drawn instead. */
+	public boolean enabled = true;
+	/** Blocks added to the dimension's vanilla cloud height. */
+	public int heightOffset = 0;
+	/** Fraction of the sky covered by clouds in clear weather, 0..1. */
+	public double coverage = 0.5;
+	/** Thickness of an average cloud, in blocks. Storm towers grow far taller. */
+	public int thickness = 96;
+	/** Horizontal size of one cloud voxel, in blocks. */
+	public int cellWidth = 4;
+	/** Vertical size of one cloud voxel, in blocks. */
+	public int cellHeight = 4;
+	/** Wind speed in blocks per second (doubled in thunderstorms). */
+	public double windSpeed = 1.2;
+	/** Wind direction in degrees: 0 = towards east (+X), 90 = towards south (+Z). */
+	public double windDirection = 20.0;
+	/** How fast cloud shapes change over time; 0 freezes their shape (they still drift). */
+	public double evolutionSpeed = 1.0;
+	/** Light and colour clouds by the sun, moon, sunrise and sunset. */
+	public boolean sunLighting = true;
+	/** Enable travelling storm cells: tall, dark towers that drift with the wind. */
+	public boolean storms = true;
+	/** How common storm cells are, 0..1. Thunder makes them more common. */
+	public double stormFrequency = 0.35;
+	/** Cap on cloud view distance, in blocks. The vanilla "Cloud Distance" option also applies. */
+	public int maxDistance = 1280;
+	/** Opacity multiplier for clouds, 0.2..1. */
+	public double opacity = 1.0;
+
+	public static NimbusConfig get() {
+		return instance;
+	}
+
+	public static int revision() {
+		return revision;
+	}
+
+	public static void load() {
+		if (Files.exists(PATH)) {
+			try (Reader reader = Files.newBufferedReader(PATH)) {
+				NimbusConfig loaded = GSON.fromJson(reader, NimbusConfig.class);
+				if (loaded != null) {
+					instance = loaded;
+				}
+			} catch (IOException | JsonParseException e) {
+				LOGGER.warn("Could not read {}, using defaults", PATH, e);
+				instance = new NimbusConfig();
+			}
+		}
+
+		instance.sanitize();
+		save();
+	}
+
+	public static void save() {
+		instance.sanitize();
+		revision++;
+		try {
+			Files.createDirectories(PATH.getParent());
+			try (Writer writer = Files.newBufferedWriter(PATH)) {
+				GSON.toJson(instance, writer);
+			}
+		} catch (IOException e) {
+			LOGGER.warn("Could not write {}", PATH, e);
+		}
+	}
+
+	public static void resetToDefaults() {
+		instance = new NimbusConfig();
+		save();
+	}
+
+	private void sanitize() {
+		this.heightOffset = clamp(this.heightOffset, -128, 256);
+		this.coverage = clamp(this.coverage, 0.0, 1.0);
+		this.thickness = clamp(this.thickness, 16, 160);
+		this.cellWidth = clamp(this.cellWidth, 2, 16);
+		this.cellHeight = clamp(this.cellHeight, 2, 8);
+		this.windSpeed = clamp(this.windSpeed, 0.0, 10.0);
+		this.windDirection = ((this.windDirection % 360.0) + 360.0) % 360.0;
+		this.evolutionSpeed = clamp(this.evolutionSpeed, 0.0, 5.0);
+		this.stormFrequency = clamp(this.stormFrequency, 0.0, 1.0);
+		this.maxDistance = clamp(this.maxDistance, 256, 4096);
+		this.opacity = clamp(this.opacity, 0.2, 1.0);
+		if (Double.isNaN(this.coverage)) this.coverage = 0.5;
+		if (Double.isNaN(this.windSpeed)) this.windSpeed = 1.2;
+		if (Double.isNaN(this.windDirection)) this.windDirection = 20.0;
+		if (Double.isNaN(this.evolutionSpeed)) this.evolutionSpeed = 1.0;
+		if (Double.isNaN(this.stormFrequency)) this.stormFrequency = 0.35;
+		if (Double.isNaN(this.opacity)) this.opacity = 1.0;
+	}
+
+	private static int clamp(int v, int min, int max) {
+		return Math.max(min, Math.min(max, v));
+	}
+
+	private static double clamp(double v, double min, double max) {
+		return Math.max(min, Math.min(max, v));
+	}
+}

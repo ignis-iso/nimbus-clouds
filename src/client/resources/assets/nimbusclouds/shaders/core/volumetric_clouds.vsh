@@ -1,0 +1,107 @@
+#version 330
+#extension GL_ARB_separate_shader_objects : require
+
+#include <minecraft:fog.glsl>
+#include <minecraft:dynamictransforms.glsl>
+#include <minecraft:projection.glsl>
+
+// Face layout, 8 signed bytes per face (see CloudMesher):
+//   0-1: x (int16)   2-3: z (int16)   4: y | inside << 6   5: dir | storm << 3
+//   6: ao (0..8) | skyOcclusion << 4 (0..15)   7: sunlight (0..15)
+layout(std140) uniform CloudInfo {
+    vec4 CloudColor;   // vanilla cloud colour (time of day, rain): overall brightness
+    vec4 CloudOffset;  // xyz: mesh origin relative to the camera, w: opacity
+    vec4 CellSize;     // xyz: voxel size in blocks, w: layer count
+    vec4 LightDir;     // xyz: direction to the sun (or moon), w: strength
+    vec4 SunsetColor;  // rgb: sunrise/sunset colour, w: amount
+    vec4 SkyTint;      // rgb: hue of the sky, colours the shaded parts, w: mesh radius in blocks
+};
+
+uniform isamplerBuffer CloudFaces;
+
+layout(location = 0) out float vertexDistance;
+layout(location = 1) out vec4 vertexColor;
+layout(location = 2) out float vertexFade;
+
+// Unit-cube corners for each face, same packing trick as vanilla's cloud shader:
+// bit (dir * 4 + vertex) of each constant is that corner's coordinate.
+const int packedX = 0xF03CC3;
+const int packedY = 0x6666F0;
+const int packedZ = 0xC3F066;
+
+vec3 corner(int index) {
+    return vec3(float((packedX >> index) & 1), float((packedY >> index) & 1), float((packedZ >> index) & 1));
+}
+
+const vec3[] normals = vec3[](
+    vec3(0.0, -1.0, 0.0),
+    vec3(0.0, 1.0, 0.0),
+    vec3(0.0, 0.0, -1.0),
+    vec3(0.0, 0.0, 1.0),
+    vec3(-1.0, 0.0, 0.0),
+    vec3(1.0, 0.0, 0.0)
+);
+
+// How much open sky each face sees: tops are brightest, undersides darkest.
+const float[] skyView = float[](0.70, 1.0, 0.86, 0.86, 0.90, 0.90);
+
+int fetchByte(int index) {
+    return texelFetch(CloudFaces, index).r;
+}
+
+float hash(ivec3 p) {
+    int h = p.x * 374761393 + p.y * 668265263 + p.z * 2147483647;
+    h = (h ^ (h >> 13)) * 1274126177;
+    return float(h & 1023) / 1023.0;
+}
+
+void main() {
+    int quadVertex = gl_VertexIndex % 4;
+    int base = (gl_VertexIndex / 4) * 8;
+
+    int cellX = (fetchByte(base) & 255) | (fetchByte(base + 1) << 8);
+    int cellZ = (fetchByte(base + 2) & 255) | (fetchByte(base + 3) << 8);
+    int yAndInside = fetchByte(base + 4);
+    int dirAndStorm = fetchByte(base + 5);
+    int occlusion = fetchByte(base + 6);
+    int sunByte = fetchByte(base + 7);
+
+    int cellY = yAndInside & 63;
+    bool inside = (yAndInside & 64) != 0;
+    int direction = dirAndStorm & 7;
+    float storm = float((dirAndStorm >> 3) & 3) / 3.0;
+    float ao = float(occlusion & 15) / 8.0;
+    float skyOcclusion = float((occlusion >> 4) & 15) / 15.0;
+    float sunVisible = float(sunByte & 15) / 15.0;
+
+    vec3 faceCorner = corner(direction * 4 + (inside ? 3 - quadVertex : quadVertex));
+    vec3 pos = (faceCorner + vec3(cellX, cellY, cellZ)) * CellSize.xyz + CloudOffset.xyz;
+    gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
+    vertexDistance = fog_spherical_distance(pos);
+    // Keep clouds crisp most of the way out, then fade them into the sky before the mesh ends.
+    float fadeEnd = min(FogCloudsEnd, SkyTint.w);
+    vertexFade = 1.0 - smoothstep(fadeEnd * 0.6, fadeEnd, length(pos.xz));
+
+    vec3 normal = inside ? -normals[direction] : normals[direction];
+
+    // Shaded parts take the colour of the sky; hollows and the depths of big towers are deeper.
+    float ambientLight = skyView[direction] * (1.0 - 0.30 * ao) * (1.0 - 0.28 * skyOcclusion);
+    vec3 shadow = mix(vec3(1.0), SkyTint.rgb, 0.85) * mix(0.70, 0.97, ambientLight);
+
+    // Direct light: wrapped so faces beside the light still catch some, blocked by cloud in the way.
+    float facing = clamp(dot(normal, LightDir.xyz) * 0.65 + 0.35, 0.0, 1.0);
+    float direct = facing * sunVisible * LightDir.w;
+    vec3 lightColor = mix(vec3(1.0, 0.99, 0.96), SunsetColor.rgb * 1.35, clamp(SunsetColor.w * 1.2, 0.0, 1.0));
+    vec3 color = mix(shadow, lightColor, direct);
+
+    // At sunrise and sunset the whole cloud picks up some of the glow.
+    color = mix(color, color * mix(vec3(1.0), SunsetColor.rgb * 1.2, 0.35), SunsetColor.w);
+
+    // A touch of per-voxel variation, like the uneven surface of a real cloud.
+    color *= 0.98 + 0.04 * hash(ivec3(cellX, cellY, cellZ) * 7 + ivec3(direction));
+
+    color *= mix(vec3(1.0), vec3(0.40, 0.42, 0.48), storm);
+
+    float alpha = clamp(CloudColor.a * 1.3, 0.0, 1.0) * CloudOffset.w;
+    vertexColor = vec4(clamp(color * CloudColor.rgb, 0.0, 1.0), alpha);
+}

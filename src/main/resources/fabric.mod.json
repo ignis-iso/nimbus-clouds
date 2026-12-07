@@ -1,0 +1,36 @@
+{
+	"schemaVersion": 1,
+	"id": "nimbusclouds",
+	"version": "${version}",
+	"name": "Nimbus Clouds",
+	"description": "Tall volumetric block clouds you can fly through, lit by the sun and moon, drifting with the wind, with travelling storm cells.",
+	"authors": [
+		"Nimbus Clouds contributors"
+	],
+	"license": "MIT",
+	"icon": "assets/nimbusclouds/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"dev.nimbusclouds.client.NimbusCloudsClient"
+		],
+		"modmenu": [
+			"dev.nimbusclouds.client.config.ModMenuIntegration"
+		]
+	},
+	"mixins": [
+		{
+			"config": "nimbusclouds.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"modmenu": "*"
+	}
+}

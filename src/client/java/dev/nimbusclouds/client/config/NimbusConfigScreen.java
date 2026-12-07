@@ -1,0 +1,144 @@
+package dev.nimbusclouds.client.config;
+
+import java.util.function.DoubleConsumer;
+import java.util.function.DoubleFunction;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.CommonComponents;
+import net.minecraft.network.chat.Component;
+import org.jspecify.annotations.Nullable;
+
+/** In-game settings screen, opened from Mod Menu or with the /nimbusclouds command. */
+public final class NimbusConfigScreen extends Screen {
+	private static final int ROW_HEIGHT = 24;
+	private static final int COLUMN_WIDTH = 155;
+	private final @Nullable Screen parent;
+	private int row;
+
+	public NimbusConfigScreen(@Nullable Screen parent) {
+		super(Component.translatable("nimbusclouds.config.title"));
+		this.parent = parent;
+	}
+
+	@Override
+	protected void init() {
+		NimbusConfig c = NimbusConfig.get();
+		this.row = 0;
+
+		this.add(toggle("enabled", c.enabled, v -> c.enabled = v));
+		this.add(toggle("sunLighting", c.sunLighting, v -> c.sunLighting = v));
+		this.add(slider("coverage", 0.0, 1.0, c.coverage, v -> c.coverage = v, NimbusConfigScreen::percent));
+		this.add(slider("thickness", 16, 160, c.thickness, v -> c.thickness = (int) Math.round(v), NimbusConfigScreen::blocks));
+		this.add(slider("heightOffset", -128, 256, c.heightOffset, v -> c.heightOffset = (int) Math.round(v), NimbusConfigScreen::signedBlocks));
+		this.add(slider("maxDistance", 256, 4096, c.maxDistance, v -> c.maxDistance = (int) (Math.round(v / 64.0) * 64), NimbusConfigScreen::blocks));
+		this.add(slider("cellWidth", 2, 16, c.cellWidth, v -> c.cellWidth = (int) Math.round(v), NimbusConfigScreen::blocks));
+		this.add(slider("cellHeight", 2, 8, c.cellHeight, v -> c.cellHeight = (int) Math.round(v), NimbusConfigScreen::blocks));
+		this.add(slider("windSpeed", 0.0, 10.0, c.windSpeed, v -> c.windSpeed = Math.round(v * 10.0) / 10.0, v -> Component.literal(String.format("%.1f m/s", v))));
+		this.add(slider("windDirection", 0.0, 359.0, c.windDirection, v -> c.windDirection = Math.round(v), v -> Component.literal(Math.round(v) + "°")));
+		this.add(slider("evolutionSpeed", 0.0, 5.0, c.evolutionSpeed, v -> c.evolutionSpeed = Math.round(v * 10.0) / 10.0, v -> Component.literal(String.format("%.1f×", v))));
+		this.add(slider("opacity", 0.2, 1.0, c.opacity, v -> c.opacity = v, NimbusConfigScreen::percent));
+		this.add(toggle("storms", c.storms, v -> c.storms = v));
+		this.add(slider("stormFrequency", 0.0, 1.0, c.stormFrequency, v -> c.stormFrequency = v, NimbusConfigScreen::percent));
+
+		int bottom = this.height - 28;
+		this.addRenderableWidget(Button.builder(Component.translatable("nimbusclouds.config.reset"), b -> {
+			NimbusConfig.resetToDefaults();
+			this.rebuildWidgets();
+		}).bounds(this.width / 2 - COLUMN_WIDTH - 5, bottom, COLUMN_WIDTH, 20).build());
+		this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose())
+			.bounds(this.width / 2 + 5, bottom, COLUMN_WIDTH, 20).build());
+	}
+
+	private void add(AbstractWidget widget) {
+		int column = this.row % 2;
+		int line = this.row / 2;
+		widget.setX(this.width / 2 - COLUMN_WIDTH - 5 + column * (COLUMN_WIDTH + 10));
+		widget.setY(36 + line * ROW_HEIGHT);
+		widget.setWidth(COLUMN_WIDTH);
+		this.addRenderableWidget(widget);
+		this.row++;
+	}
+
+	private static Component label(String key) {
+		return Component.translatable("nimbusclouds.config." + key);
+	}
+
+	private static CycleButton<Boolean> toggle(String key, boolean value, BooleanSetter setter) {
+		return CycleButton.onOffBuilder(value).create(label(key), (button, v) -> {
+			setter.set(v);
+			NimbusConfig.save();
+		});
+	}
+
+	private static AbstractWidget slider(String key, double min, double max, double value, DoubleConsumer setter, DoubleFunction<Component> format) {
+		return new Slider(label(key), min, max, value, setter, format);
+	}
+
+	private static Component percent(double v) {
+		return Component.literal(Math.round(v * 100.0) + "%");
+	}
+
+	private static Component blocks(double v) {
+		return Component.translatable("nimbusclouds.config.blocks", Math.round(v));
+	}
+
+	private static Component signedBlocks(double v) {
+		long r = Math.round(v);
+		return Component.translatable("nimbusclouds.config.blocks", (r > 0 ? "+" : "") + r);
+	}
+
+	@Override
+	public void extractRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float a) {
+		super.extractRenderState(graphics, mouseX, mouseY, a);
+		graphics.centeredText(this.font, this.title, this.width / 2, 15, 0xFFFFFFFF);
+	}
+
+	@Override
+	public void onClose() {
+		NimbusConfig.save();
+		this.minecraft.gui.setScreen(this.parent);
+	}
+
+	@FunctionalInterface
+	private interface BooleanSetter {
+		void set(boolean value);
+	}
+
+	private static final class Slider extends AbstractSliderButton {
+		private final Component name;
+		private final double min;
+		private final double max;
+		private final DoubleConsumer setter;
+		private final DoubleFunction<Component> format;
+
+		Slider(Component name, double min, double max, double value, DoubleConsumer setter, DoubleFunction<Component> format) {
+			super(0, 0, COLUMN_WIDTH, 20, Component.empty(), (value - min) / (max - min));
+			this.name = name;
+			this.min = min;
+			this.max = max;
+			this.setter = setter;
+			this.format = format;
+			this.updateMessage();
+		}
+
+		private double current() {
+			return this.min + this.value * (this.max - this.min);
+		}
+
+		@Override
+		protected void updateMessage() {
+			this.setMessage(Component.empty().append(this.name).append(": ").append(this.format.apply(this.current())));
+		}
+
+		@Override
+		protected void applyValue() {
+			this.setter.accept(this.current());
+			// Saving bumps the config revision, which makes the renderer rebuild the clouds.
+			NimbusConfig.save();
+		}
+	}
+}

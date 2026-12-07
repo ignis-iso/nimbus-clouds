@@ -1,0 +1,19 @@
+{
+	"nimbusclouds.config.title": "Nimbus Clouds",
+	"nimbusclouds.config.enabled": "Nuvens volumétricas",
+	"nimbusclouds.config.sunLighting": "Luz do sol e da lua",
+	"nimbusclouds.config.coverage": "Cobertura",
+	"nimbusclouds.config.thickness": "Espessura",
+	"nimbusclouds.config.heightOffset": "Altura",
+	"nimbusclouds.config.maxDistance": "Distância máxima",
+	"nimbusclouds.config.cellWidth": "Largura do bloco",
+	"nimbusclouds.config.cellHeight": "Altura do bloco",
+	"nimbusclouds.config.windSpeed": "Velocidade do vento",
+	"nimbusclouds.config.windDirection": "Direção do vento",
+	"nimbusclouds.config.evolutionSpeed": "Mudança de forma",
+	"nimbusclouds.config.opacity": "Opacidade",
+	"nimbusclouds.config.storms": "Células de tempestade",
+	"nimbusclouds.config.stormFrequency": "Frequência de tempestades",
+	"nimbusclouds.config.blocks": "%s blocos",
+	"nimbusclouds.config.reset": "Restaurar padrões"
+}
