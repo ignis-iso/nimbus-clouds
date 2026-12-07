@@ -49,8 +49,8 @@ O mod é nativo de Fabric, então **não precisa do Kilt**.
 | Distância máxima | 1280 blocos | Limite de alcance (a opção vanilla de distância também vale) |
 | Largura e altura do bloco | 4 × 4 | Tamanho de cada bloco de nuvem |
 | Vento | 1,2 m/s, 20° | Velocidade e direção (0° = leste) |
-| Variação do vento | 50% | Quanto o vento local se desvia do principal (redemoinhos, direções diferentes) |
-| Fusão das nuvens | 40% | Quanto o ar convergente junta e funde nuvens vizinhas |
+| Variação do vento | 75% | Quanto o vento local se desvia do principal (redemoinhos, direções diferentes) |
+| Fusão das nuvens | 70% | Quanto o ar convergente junta e funde nuvens vizinhas. Com os dois controles altos ao mesmo tempo, o mod reduz os dois juntos para o campo de vento nunca dobrar sobre si mesmo |
 | Mudança de forma | 1,0× | Velocidade com que as nuvens mudam de forma; 0 congela o formato |
 | Opacidade | 100% | |
 | Células de tempestade / frequência | ligado / 35% | |

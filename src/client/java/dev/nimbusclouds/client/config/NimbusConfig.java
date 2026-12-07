@@ -42,9 +42,11 @@ public final class NimbusConfig {
 	/** Wind direction in degrees: 0 = towards east (+X), 90 = towards south (+Z). */
 	public double windDirection = 20.0;
 	/** How much the local wind deviates from the main wind (swirls, clouds going different ways), 0..1. */
-	public double windVariation = 0.5;
+	public double windVariation = 0.75;
 	/** How strongly converging air piles clouds up so neighbours grow together and merge, 0..1. */
-	public double convergence = 0.4;
+	public double convergence = 0.7;
+	/** Format of this file; older files are migrated by {@link #sanitize()}. */
+	public int configVersion;
 	/** How fast cloud shapes change over time; 0 freezes their shape (they still drift). */
 	public double evolutionSpeed = 1.0;
 	/** Light and colour clouds by the sun, moon, sunrise and sunset. */
@@ -114,8 +116,15 @@ public final class NimbusConfig {
 		this.evolutionSpeed = clamp(this.evolutionSpeed, 0.0, 5.0);
 		this.windVariation = clamp(this.windVariation, 0.0, 1.0);
 		this.convergence = clamp(this.convergence, 0.0, 1.0);
-		if (Double.isNaN(this.windVariation)) this.windVariation = 0.5;
-		if (Double.isNaN(this.convergence)) this.convergence = 0.4;
+		if (Double.isNaN(this.windVariation)) this.windVariation = 0.75;
+		if (Double.isNaN(this.convergence)) this.convergence = 0.7;
+		if (this.configVersion < 2) {
+			// Version 2 shrank the wind's full scale so space never folds; the old defaults
+			// map to the new ones, which give the same sky.
+			if (this.windVariation == 0.5) this.windVariation = 0.75;
+			if (this.convergence == 0.4) this.convergence = 0.7;
+			this.configVersion = 2;
+		}
 		this.stormFrequency = clamp(this.stormFrequency, 0.0, 1.0);
 		this.maxDistance = clamp(this.maxDistance, 256, 4096);
 		this.opacity = clamp(this.opacity, 0.2, 1.0);

@@ -1,9 +1,14 @@
 # Simulação de vento — estudo de design
 
 > Status: **fase 1 implementada** (`WindField`, `FlowGrid`, opções "Variação do vento" e "Fusão das
-> nuvens"). Amplitudes finais, medidas no teste: `MAX_SWIRL = 260`, `MAX_CONVERGENCE = 150`. Com os
-> padrões, o vento local fica entre 0 e 1,8 bloco/s e J entre 0,67 e 1,38; com tudo no máximo, vento até
-> 4,4 blocos/s e J ≥ 0,17 (nunca dobra).
+> nuvens"). Amplitudes finais: `MAX_SWIRL = 175`, `MAX_CONVERGENCE = 85`, com o limite
+> (redemoinho/175)² + (convergência/85)² ≤ 1. Quando os dois controles estão altos juntos, as duas amplitudes
+> são reduzidas na mesma proporção até caber nesse limite. Ele foi medido fora do jogo, ponto a ponto, em
+> milhões de lugares e instantes aleatórios: J fica acima de ~0,27 em todas as combinações dos controles.
+> A primeira versão (260/150, sem limite conjunto) chegava a J = −1,07 no máximo; a grade de 64 blocos do
+> jogo esconde boa parte disso. Os padrões (75% e 70%) dão o mesmo céu dos padrões antigos (50% e 40% da
+> escala antiga), e configurações salvas com os padrões antigos são migradas. No teste do jogo: vento local
+> entre 0 e 1,8 bloco/s e J entre 0,68 e 1,36 com os padrões; J ≥ 0,56 com tudo no máximo.
 >
 > **Fase 2 implementada** (`terrain/TerrainHeightCache`, `TerrainGrid`, `TerrainContext`, opção "Nuvens desviam
 > do terreno"). Diferenças em relação à proposta: as alturas ficam em células de 4×4 blocos (16 por chunk), não

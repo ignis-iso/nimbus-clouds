@@ -12,7 +12,7 @@ package dev.nimbusclouds.client.cloud;
  *   where the sky opens. {@link FlowGrid} turns the compression into extra cloud strength, which
  *   is what makes neighbouring clouds grow into each other and merge.</li>
  * </ul>
- * The spatial strain stays below {@code |grad D|}, which is kept small enough that space never folds.
+ * The strain {@code grad D} is kept small enough that space never folds (J = det(I - grad D) > 0).
  * See docs/WIND_SIMULATION.md, option A.
  */
 public final class WindField {
@@ -20,10 +20,15 @@ public final class WindField {
 	private static final double SCALE = 3000.0;
 	/** Seconds per unit of noise time: how fast the wind pattern itself changes. */
 	private static final double PERIOD = 600.0;
-	/** Swirl displacement at full "wind variation", in blocks. Measured: J stays above ~0.25 at full settings. */
-	public static final double MAX_SWIRL = 260.0;
+	/**
+	 * Swirl displacement at full "wind variation", in blocks. The strain of D grows with both amplitudes;
+	 * measured over millions of random points, places and times (pointwise, not on the coarse grid),
+	 * {@code (swirl / MAX_SWIRL)^2 + (convergence / MAX_CONVERGENCE)^2 <= 1} keeps J above ~0.3 everywhere,
+	 * so the constructor scales both down onto that ellipse when the two settings are high together.
+	 */
+	public static final double MAX_SWIRL = 175.0;
 	/** Convergence displacement at full "convergence", in blocks. */
-	public static final double MAX_CONVERGENCE = 150.0;
+	public static final double MAX_CONVERGENCE = 85.0;
 	private static final double EPS = 1.0 / 64.0;
 	private static final double DT = 5.0;
 
@@ -35,8 +40,10 @@ public final class WindField {
 	public WindField(long seed, double variation, double convergence) {
 		this.psi = new GradientNoise(seed * 7919L + 101L);
 		this.phi = new GradientNoise(seed * 104729L + 211L);
-		this.swirl = MAX_SWIRL * variation;
-		this.convergence = MAX_CONVERGENCE * convergence;
+		double budget = variation * variation + convergence * convergence;
+		double fit = budget > 1.0 ? 1.0 / Math.sqrt(budget) : 1.0;
+		this.swirl = MAX_SWIRL * variation * fit;
+		this.convergence = MAX_CONVERGENCE * convergence * fit;
 	}
 
 	/**
