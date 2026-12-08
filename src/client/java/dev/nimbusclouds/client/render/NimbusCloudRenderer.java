@@ -226,6 +226,12 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			(int) Math.floor((cloudSpaceZ - flowZ) / cellWidth) - current.centerZ()
 		);
 
+		// Inside a cloud, nearby voxels turn see-through over about half a second, so the player is never blind.
+		long now = System.nanoTime();
+		float step = Math.min(1.0F, (now - this.lastInsideNanos) / 1.0E9F / INSIDE_FADE_SECONDS);
+		this.lastInsideNanos = now;
+		this.insideAmount += ((this.cameraInsideCloud ? 1.0F : 0.0F) - this.insideAmount) * step;
+
 		int quads = Math.max(this.meshFaces, this.insideFaces);
 		if (quads == 0) {
 			return;
@@ -237,6 +243,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	}
 
 	private int pendingRevision = -1;
+	private static final float INSIDE_FADE_SECONDS = 0.5F;
+	private boolean cameraInsideCloud;
+	private float insideAmount;
+	private long lastInsideNanos = System.nanoTime();
 
 	private CloudShape desiredShape(ClientLevel level, NimbusConfig config, float rain, float thunder, double seconds, LightState light) {
 		long seed = ((BiomeManagerAccessor) level.getBiomeManager()).nimbusclouds$getBiomeZoomSeed();
@@ -309,6 +319,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		this.insideY = camY;
 		this.insideZ = camZ;
 		CloudMesher.FaceWriter faces = CloudMesher.insideFaces(current, camX, camY, camZ);
+		this.cameraInsideCloud = faces.cameraInside;
 		this.insideFaces = faces.count;
 		if (faces.count == 0) {
 			return;
@@ -397,7 +408,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 					current.flow() == null ? 0 : current.flow().side(),
 					current.flowOffset()
 				)
-				.putVec4(sinceBuild, flowX, flowZ, 0.0F);
+				.putVec4(sinceBuild, flowX, flowZ, this.insideAmount);
 		}
 	}
 
@@ -459,7 +470,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** One-line summary for debugging and the automated test. */
 	public String debugState() {
 		CloudMesher.Mesh m = this.mesh;
-		return "faces=" + this.meshFaces + " inside=" + this.insideFaces + " pending=" + (this.pending != null) + " failed=" + this.failed
+		return "faces=" + this.meshFaces + " inside=" + this.insideFaces + " inCloud=" + this.cameraInsideCloud + String.format(java.util.Locale.ROOT, "/%.2f", this.insideAmount) + " pending=" + (this.pending != null) + " failed=" + this.failed
 			+ (m == null ? " mesh=none" : " center=" + m.centerX() + "," + m.centerZ() + " radius=" + m.radius() + " shape=" + m.shape())
 			+ (m != null && m.flow() != null ? " " + m.flow().stats() : "")
 			+ (m != null && m.terrain() != null ? " terrain=" + m.terrain().describe() : " terrain=none")

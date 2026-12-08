@@ -16,7 +16,7 @@ layout(std140) uniform CloudInfo {
     vec4 SunsetColor;  // rgb: sunrise/sunset colour, w: amount
     vec4 SkyTint;      // rgb: hue of the sky, colours the shaded parts, w: mesh radius in blocks
     ivec4 FlowGrid;    // local wind grid: x origin (cells), y spacing (cells), z nodes per side (0 = none), w byte offset
-    vec4 FlowTime;     // x: seconds since the mesh was built, yz: wind offset at the camera (for inside faces)
+    vec4 FlowTime;     // x: seconds since the mesh was built, yz: wind offset at the camera (for inside faces), w: how much the camera is inside a cloud (0..1)
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -126,5 +126,8 @@ void main() {
     color *= mix(vec3(1.0), vec3(0.40, 0.42, 0.48), storm);
 
     float alpha = clamp(CloudColor.a * 1.3, 0.0, 1.0) * CloudOffset.w;
+    // Inside a cloud the nearby voxels become thin mist, so the player can still see where they go.
+    float near = mix(0.12, 1.0, smoothstep(6.0, 48.0, length(pos)));
+    alpha *= mix(1.0, near, FlowTime.w);
     vertexColor = vec4(clamp(color * CloudColor.rgb, 0.0, 1.0), alpha);
 }

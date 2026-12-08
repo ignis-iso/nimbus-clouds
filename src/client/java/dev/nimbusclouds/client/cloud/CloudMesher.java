@@ -283,6 +283,10 @@ public final class CloudMesher {
 				int x = camX + dx;
 				int z = camZ + dz;
 				long column = field.column(mesh.centerX() + x, mesh.centerZ() + z, storm, 0, mesh.flow(), mesh.centerX(), mesh.centerZ(), mesh.terrain(), scratch);
+				if (dx == 0 && dz == 0 && camY >= 0 && camY < mesh.shape().layers() && (column >>> camY & 1L) != 0L) {
+					out.cameraInside = true;
+				}
+
 				for (int y = Math.max(0, camY - 1); y <= Math.min(mesh.shape().layers() - 1, camY + 1); y++) {
 					if ((column >>> y & 1L) != 0L) {
 						for (int dir = 0; dir < 6; dir++) {
@@ -299,6 +303,8 @@ public final class CloudMesher {
 	public static final class FaceWriter {
 		public byte[] data;
 		public int count;
+		/** For {@link #insideFaces}: the camera's own voxel is cloud. */
+		public boolean cameraInside;
 
 		FaceWriter(int initialBytes) {
 			this.data = new byte[Math.max(BYTES_PER_FACE, initialBytes)];
