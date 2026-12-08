@@ -1,5 +1,6 @@
 package dev.nimbusclouds.client.cloud;
 
+import dev.nimbusclouds.client.climate.Aridity;
 import dev.nimbusclouds.client.terrain.TerrainContext;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -80,7 +81,7 @@ public final class CloudMesher {
 	 */
 	public record Mesh(
 		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, byte[] faces, int faceCount, FlowGrid flow, int flowOffset,
-		int byteLength, TerrainContext terrain, long[] masks, byte[] storms, int fadingFaces, int stormOffset, int settleOffset, int[] groupStarts,
+		int byteLength, TerrainContext terrain, Aridity aridity, long[] masks, byte[] storms, int fadingFaces, int stormOffset, int settleOffset, int[] groupStarts,
 		int keySpan, int discRadius
 	) {
 		/**
@@ -333,22 +334,23 @@ public final class CloudMesher {
 	 *                    leaves a hole where the detailed one is
 	 */
 	public static Mesh build(CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, TerrainContext terrain) {
-		return build(shape, centerX, centerZ, radius, innerRadius, terrain, null);
+		return build(shape, centerX, centerZ, radius, innerRadius, terrain, null, null);
 	}
 
 	/**
+	 * @param aridity  dry land the clouds thin out over, or null
 	 * @param fadeFrom the mesh of the previous shape step, or null: voxels that the new shape adds fade
 	 *                 in over the step and those it takes away fade out, instead of popping
 	 */
 	public static Mesh build(
-		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, TerrainContext terrain, Mesh fadeFrom
+		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, TerrainContext terrain, Aridity aridity, Mesh fadeFrom
 	) {
 		final int r = Math.max(1, Math.min(MAX_RADIUS, radius));
 		final int inner = Math.max(0, Math.min(r - 1, innerRadius));
 		// Columns just inside the hole are still sampled: the faces at its edge need their neighbours.
 		final int skip2 = inner > 1 ? (inner - 1) * (inner - 1) : 0;
 		final int inner2 = inner * inner;
-		CloudField field = new CloudField(shape);
+		CloudField field = new CloudField(shape, aridity);
 		FlowGrid flow = shape.hasWind()
 			? FlowGrid.build(new WindField(shape.seed(), shape.windVariation(), shape.convergence()), shape, centerX, centerZ, r)
 			: null;
@@ -453,7 +455,7 @@ public final class CloudMesher {
 		int disc = discRadius(r);
 		int[] starts = sortFaces(faces, total, r, span, disc);
 		return new Mesh(
-			shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks, grid.storms, fadingTotal, stormOffset, settleOffset,
+			shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, aridity, grid.masks, grid.storms, fadingTotal, stormOffset, settleOffset,
 			starts, span, disc
 		);
 	}
@@ -679,7 +681,7 @@ public final class CloudMesher {
 			return out;
 		}
 
-		CloudField field = new CloudField(mesh.shape());
+		CloudField field = new CloudField(mesh.shape(), mesh.aridity());
 		byte[] storm = new byte[1];
 		double[] scratch = new double[CloudField.SCRATCH];
 		for (int dz = -1; dz <= 1; dz++) {

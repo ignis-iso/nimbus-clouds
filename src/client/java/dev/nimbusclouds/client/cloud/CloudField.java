@@ -1,5 +1,6 @@
 package dev.nimbusclouds.client.cloud;
 
+import dev.nimbusclouds.client.climate.Aridity;
 import dev.nimbusclouds.client.terrain.TerrainContext;
 import dev.nimbusclouds.client.terrain.TerrainGrid;
 
@@ -19,14 +20,25 @@ public final class CloudField {
 
 	/** Height of the strongest normal cloud, in multiples of the configured thickness. */
 	public static final double MAX_HEIGHT_FACTOR = 1.85;
+	/** Strength a low cloud loses over fully dry land: enough to leave only the odd small cumulus. */
+	private static final double DRY_STRENGTH = 1.1;
 
 	private final CloudShape shape;
 	private final GradientNoise coverageNoise;
 	private final GradientNoise detailNoise;
 	private final GradientNoise stormNoise;
+	private final Aridity aridity;
 
 	public CloudField(CloudShape shape) {
+		this(shape, null);
+	}
+
+	/**
+	 * @param aridity dry land under the clouds (they thin out over it), or null to ignore it
+	 */
+	public CloudField(CloudShape shape, Aridity aridity) {
 		this.shape = shape;
+		this.aridity = aridity;
 		this.coverageNoise = new GradientNoise(shape.seed());
 		this.detailNoise = new GradientNoise(shape.seed() * 31L + 7L);
 		this.stormNoise = new GradientNoise(shape.seed() * 131L + 17L);
@@ -34,6 +46,11 @@ public final class CloudField {
 
 	public CloudShape shape() {
 		return this.shape;
+	}
+
+	/** How much dry land below weakens the clouds at this cloud-space position, 0..1. */
+	private double dryness(double cloudX, double cloudZ) {
+		return this.aridity == null ? 0.0 : this.aridity.at(cloudX, cloudZ);
 	}
 
 	private static double smoothstep(double edge0, double edge1, double x) {
@@ -109,7 +126,7 @@ public final class CloudField {
 			}
 
 			return switch (s.kind()) {
-				case ALTOCUMULUS -> this.altocumulus(bx, bz, t, compression);
+				case ALTOCUMULUS -> this.altocumulus(bx, bz, t, compression, this.dryness(cloudX, cloudZ));
 				case CIRRUS -> this.cirrus(bx, bz, t);
 				case CUMULONIMBUS -> this.giantColumn(bx, bz, t);
 				default -> this.stratospheric(bx, bz, t);
@@ -172,16 +189,18 @@ public final class CloudField {
 		double threshold = Math.max(0.0, Math.min(1.0, 1.0 - s.coverage() - macro * 0.25));
 		double strength = (n01 - threshold) / Math.max(1.0 - threshold, 0.08);
 
+		// Over dry land the air is too dry for clouds: they thin out and storms die down.
+		double dry = this.dryness(cloudX, cloudZ);
 		double storm = 0.0;
 		if (s.stormThreshold() < 1.0) {
 			double sn = this.stormNoise.fbm2(bx / 3200.0 + 91.3, bz / 3200.0 - 47.1, t * 0.4, 2);
-			storm = smoothstep(s.stormThreshold(), s.stormThreshold() + 0.07, 0.5 + sn * 0.95);
+			storm = smoothstep(s.stormThreshold(), s.stormThreshold() + 0.07, 0.5 + sn * 0.95) * (1.0 - dry);
 			if (storm > 0.0) {
 				strength = Math.max(strength, storm * (0.6 + 0.4 * n01));
 			}
 		}
 
-		strength += s.convergence() * 2.5 * compression;
+		strength += s.convergence() * 2.5 * compression - DRY_STRENGTH * dry;
 		if (terrain != null) {
 			// Squeezed air around a peak makes a denser rim; big hills just below the base grow cloud caps.
 			// Only the massif counts: a building must not grow a tower of cloud over itself.
@@ -236,11 +255,11 @@ public final class CloudField {
 	 * Mid-level sheet: patches of small rounded puffs in rows ("mackerel sky"). With more coverage
 	 * (rain) the puffs fill in and the patches join into a grey altostratus sheet.
 	 */
-	private long altocumulus(double bx, double bz, double t, double compression) {
+	private long altocumulus(double bx, double bz, double t, double compression, double dry) {
 		CloudShape s = this.shape;
 		double patch = this.coverageNoise.fbm2(bx / 1400.0, bz / 1400.0, t * 0.5, 3);
-		// Patchy sheets: at 30% coverage roughly half the sky holds a field of puffs.
-		double sheet = (patch * 1.4 + s.coverage() - 0.3) * 2.5 + compression * s.convergence();
+		// Patchy sheets: at 30% coverage roughly half the sky holds a field of puffs (fewer over dry land).
+		double sheet = (patch * 1.4 + s.coverage() - 0.3) * 2.5 + compression * s.convergence() - 2.0 * dry;
 		if (sheet <= 0.0) {
 			return 0L;
 		}
@@ -372,8 +391,16 @@ public final class CloudField {
 
 		boolean supercell = form == 3;
 		Species species = supercell ? Species.INCUS : Species.values()[form];
-		double growth = smoothstep(0.0, 0.22, phase);
-		double decay = smoothstep(0.5, GIANT_ACTIVE, phase);
+		double x = (i + 0.2 + 0.6 * unit(h, 4)) * GIANT_SPACING;
+		double z = (j + 0.2 + 0.6 * unit(h, 5)) * GIANT_SPACING;
+		// Over dry land a storm cannot feed: it shrinks and rains out, and grows back if it drifts off it.
+		double starve = smoothstep(0.15, 0.85, this.dryness(x, z));
+		if (starve > 0.999) {
+			return null;
+		}
+
+		double growth = smoothstep(0.0, 0.22, phase) * (1.0 - starve);
+		double decay = Math.max(smoothstep(0.5, GIANT_ACTIVE, phase), starve);
 		double tower = (170.0 + 150.0 * unit(h, 2)) * (supercell ? 1.3 : species == Species.CALVUS ? 0.85 : 1.0);
 		// Grown storms reach the tropopause (the cirrus level) and spread out there; calvus stop below it.
 		double top = CloudKind.CIRRUS.altitude + 30.0 + 50.0 * unit(h, 3);
@@ -398,8 +425,8 @@ public final class CloudField {
 		double pileus = forced ? 1.0 - decay
 			: unit(h, 13) < 0.45 ? smoothstep(0.03, 0.07, phase) * (1.0 - smoothstep(0.15, 0.21, phase)) : 0.0;
 		return new Giant(
-			(i + 0.2 + 0.6 * unit(h, 4)) * GIANT_SPACING,
-			(j + 0.2 + 0.6 * unit(h, 5)) * GIANT_SPACING,
+			x,
+			z,
 			top * (0.22 + 0.78 * growth),
 			tower,
 			tower * spread,

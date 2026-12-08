@@ -25,6 +25,7 @@
 	"nimbusclouds.config.shaderPackActive": "Disabled while a shader pack is in use: the pack draws the clouds",
 	"nimbusclouds.config.midClouds": "Mid clouds (altocumulus)",
 	"nimbusclouds.config.highClouds": "High clouds (cirrus)",
+	"nimbusclouds.config.dryBiomes": "Clear skies over dry biomes",
 	"nimbusclouds.config.stratosphericClouds": "Stratospheric clouds",
 	"nimbusclouds.config.farDistance": "Distant clouds",
 	"nimbusclouds.config.farDistance.off": "Off",

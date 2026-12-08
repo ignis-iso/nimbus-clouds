@@ -25,6 +25,7 @@
 	"nimbusclouds.config.shaderPackActive": "Desativado enquanto um shader pack estiver em uso: o pack desenha as nuvens",
 	"nimbusclouds.config.midClouds": "Nuvens médias (altocúmulos)",
 	"nimbusclouds.config.highClouds": "Nuvens altas (cirros)",
+	"nimbusclouds.config.dryBiomes": "Céu limpo em biomas secos",
 	"nimbusclouds.config.stratosphericClouds": "Nuvens estratosféricas",
 	"nimbusclouds.config.farDistance": "Nuvens distantes",
 	"nimbusclouds.config.farDistance.off": "Desligado",
