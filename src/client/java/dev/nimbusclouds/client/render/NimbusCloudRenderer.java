@@ -106,6 +106,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	).toArray(Layer[]::new);
 	/** Layers sorted farthest first, so translucent levels blend in the right order. */
 	private final Layer[] drawOrder = this.layers.clone();
+	/** World height of the base of the low clouds at the last prepare, or NaN. */
+	private double deckBottomY = Double.NaN;
 	private boolean failed;
 	/** Distance to the farthest cloud vertex, in blocks (for the camera's far plane). */
 	private volatile float reach;
@@ -242,6 +244,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		float thunder = level.getThunderLevel(partialTicks);
 		double seconds = (gameTime + (double) partialTicks) / 20.0;
 		double cloudBottom = bottomY + config.heightOffset;
+		this.deckBottomY = cloudBottom;
 		LightState light = computeLight(minecraft, config, partialTicks, rain);
 		int radiusBlocks = Math.min(range * 16, config.maxDistance);
 		if (cloudStatus == CloudStatus.FAST) {
@@ -360,6 +363,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 		double top = (64 - Long.numberOfLeadingZeros(column)) * m.shape().cellHeight();
 		return top > m.shape().thickness() * 1.5 ? 0.4F : 0.0F;
+	}
+
+	/** World height of the base of the low clouds, or NaN when Nimbus draws none. */
+	public static double deckBottomY() {
+		return enabled() ? INSTANCE.deckBottomY : Double.NaN;
 	}
 
 	/**

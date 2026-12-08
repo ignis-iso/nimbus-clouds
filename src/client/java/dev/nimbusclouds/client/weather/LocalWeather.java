@@ -15,7 +15,8 @@ import net.minecraft.world.phys.Vec3;
  * world):
  * <ul>
  *   <li>rain and snow start at the base of the clouds, so nothing falls above them;</li>
- *   <li>in clear weather it rains under storm cells and the tallest towers, and nowhere else.</li>
+ *   <li>in clear weather it rains under storm cells and the tallest towers, and nowhere else;</li>
+ *   <li>above the clouds the sky is clear and sunny even while it rains below.</li>
  * </ul>
  * When the server makes it rain, that wins: it rains everywhere, as in vanilla (still only below the clouds).
  */
@@ -58,6 +59,36 @@ public final class LocalWeather {
 	public static float rainLevel(ClientLevel level, float partialTicks) {
 		float vanilla = level.getRainLevel(partialTicks);
 		return on() ? Math.max(vanilla, localRain) : vanilla;
+	}
+
+	/**
+	 * How much of the server's weather the sky shows from where the camera is, 0..1: all of it below
+	 * the clouds, none once the camera has climbed above the rain clouds' tops.
+	 */
+	public static float skyWeather() {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (!on() || minecraft.gameRenderer == null) {
+			return 1.0F;
+		}
+
+		double bottom = NimbusCloudRenderer.deckBottomY();
+		if (Double.isNaN(bottom)) {
+			return 1.0F;
+		}
+
+		double top = bottom + NimbusConfig.get().thickness * 1.5;
+		double f = Math.clamp((minecraft.gameRenderer.mainCamera().position().y - bottom) / (top - bottom), 0.0, 1.0);
+		return (float) (1.0 - f * f * (3.0 - 2.0 * f));
+	}
+
+	/** The server's rain level as the sky shows it (see {@link #skyWeather()}). */
+	public static float skyRainLevel(ClientLevel level, float partialTicks) {
+		return level.getRainLevel(partialTicks) * skyWeather();
+	}
+
+	/** The server's thunder level as the sky shows it (see {@link #skyWeather()}). */
+	public static float skyThunderLevel(ClientLevel level, float partialTicks) {
+		return level.getThunderLevel(partialTicks) * skyWeather();
 	}
 
 	/** How much of the rain falls on this column, 0..1: 1 when the server rains everywhere. */

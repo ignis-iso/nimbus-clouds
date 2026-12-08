@@ -3,12 +3,15 @@
 	"package": "dev.nimbusclouds.client.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
+		"AtmosphericFogEnvironmentMixin",
 		"BiomeManagerAccessor",
 		"CameraMixin",
 		"CloudRendererMixin",
 		"GameRendererMixin",
 		"ClientLevelMixin",
+		"EnvironmentAttributeSystemMixin",
 		"LightmapRenderStateExtractorMixin",
+		"SkyRendererMixin",
 		"WeatherEffectRendererMixin"
 	],
 	"injectors": {
