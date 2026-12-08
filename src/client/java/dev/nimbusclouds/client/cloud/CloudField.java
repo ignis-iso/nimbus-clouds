@@ -298,17 +298,43 @@ public final class CloudField {
 	/** Share of its life a storm exists; the rest of the time its grid cell stays empty. */
 	private static final double GIANT_ACTIVE = 0.72;
 
+	/** What the top of a grown giant cumulonimbus looks like. */
+	public enum Species {
+		/** Rounded cauliflower top and no anvil: a storm that stops short of the tropopause. */
+		CALVUS,
+		/** Ragged, fibrous top drawn out by the high wind into streaks, with no flat anvil. */
+		CAPILLATUS,
+		/** A flat-topped anvil spreading out downwind. */
+		INCUS
+	}
+
+	/**
+	 * Debugging aid for tests: when 0..2, every giant storm is of that species; 3 makes every one a
+	 * supercell. Features are then all on as well. -1 (the default) leaves them to chance.
+	 */
+	public static volatile int debugForm = -1;
+
 	/**
 	 * One giant cumulonimbus as it is now.
 	 *
-	 * @param x       centre of its base, cloud space
-	 * @param height  current height of the anvil top above the cloud base, in blocks
-	 * @param tower   radius of the tower at its base
-	 * @param anvil   radius of the full anvil
-	 * @param anvilOn 0..1, how far the anvil has spread
-	 * @param decay   0..1, how far the tower has rained out (the anvil lingers)
+	 * @param x         centre of its base, cloud space
+	 * @param height    current height of the top above the cloud base, in blocks
+	 * @param tower     radius of the tower at its base
+	 * @param anvil     radius of the full anvil (or fibrous top)
+	 * @param growth    0..1, how far it has grown
+	 * @param anvilOn   0..1, how far the anvil has spread
+	 * @param decay     0..1, how far the tower has rained out (the anvil lingers)
+	 * @param species   the shape of its top once grown
+	 * @param supercell a rotating storm: wider, banded tower and a bigger anvil
+	 * @param overshoot 0..1, dome pushed up through the anvil by the updraught
+	 * @param mammatus  0..1, pouches hanging under the anvil
+	 * @param arcus     0..1, shelf cloud along the gust front ahead of the storm
+	 * @param pileus    0..1, thin smooth cap over the rising top
 	 */
-	public record Giant(double x, double z, double height, double tower, double anvil, double anvilOn, double decay) {
+	public record Giant(
+		double x, double z, double height, double tower, double anvil, double growth, double anvilOn, double decay,
+		Species species, boolean supercell, double overshoot, double mammatus, double arcus, double pileus
+	) {
 	}
 
 	private static long mixBits(long h) {
@@ -336,19 +362,56 @@ public final class CloudField {
 			return null;
 		}
 
+		// Each storm draws its own form: some stop short of the tropopause, a few rotate.
+		int form = debugForm;
+		boolean forced = form >= 0;
+		if (!forced) {
+			double roll = unit(h, 7);
+			form = roll < 0.07 ? 3 : roll < 0.35 ? 0 : roll < 0.6 ? 1 : 2;
+		}
+
+		boolean supercell = form == 3;
+		Species species = supercell ? Species.INCUS : Species.values()[form];
 		double growth = smoothstep(0.0, 0.22, phase);
 		double decay = smoothstep(0.5, GIANT_ACTIVE, phase);
-		double tower = 170.0 + 150.0 * unit(h, 2);
-		// Grown storms reach the tropopause (the cirrus level) and spread out there: the anvil.
-		double height = (CloudKind.CIRRUS.altitude + 30.0 + 50.0 * unit(h, 3)) * (0.22 + 0.78 * growth);
+		double tower = (170.0 + 150.0 * unit(h, 2)) * (supercell ? 1.3 : species == Species.CALVUS ? 0.85 : 1.0);
+		// Grown storms reach the tropopause (the cirrus level) and spread out there; calvus stop below it.
+		double top = CloudKind.CIRRUS.altitude + 30.0 + 50.0 * unit(h, 3);
+		if (species == Species.CALVUS) {
+			top *= 0.55 + 0.2 * unit(h, 8);
+		} else if (supercell) {
+			top += 30.0;
+		}
+
+		double spread = (2.3 + 1.1 * unit(h, 6)) * (supercell ? 1.2 : species == Species.CAPILLATUS ? 0.75 : 1.0);
+		double anvilOn = species == Species.CALVUS ? 0.0 : smoothstep(0.55, 1.0, growth);
+		// The updraught pushes a dome through the anvil only while it is strong.
+		double overshoot = species == Species.CALVUS ? 0.0
+			: (forced || supercell ? 1.0 : unit(h, 9) < 0.5 ? 0.5 + 0.5 * unit(h, 10) : 0.0) * (1.0 - decay);
+		// Pouches sag under a mature anvil, most of all as the storm dies.
+		double mammatus = species == Species.CALVUS || !(forced || supercell || unit(h, 11) < 0.45) ? 0.0
+			: anvilOn * (forced ? 1.0 : smoothstep(0.3, 0.55, phase));
+		// The gust front of the rain-cooled outflow lifts a shelf cloud ahead of a mature storm.
+		double arcus = forced || supercell || unit(h, 12) < 0.35
+			? (forced ? 1.0 : smoothstep(0.15, 0.3, phase)) * (1.0 - decay) : 0.0;
+		// A cap forms over the top while it shoots up through moist air, and is swallowed after.
+		double pileus = forced ? 1.0 - decay
+			: unit(h, 13) < 0.45 ? smoothstep(0.03, 0.07, phase) * (1.0 - smoothstep(0.15, 0.21, phase)) : 0.0;
 		return new Giant(
 			(i + 0.2 + 0.6 * unit(h, 4)) * GIANT_SPACING,
 			(j + 0.2 + 0.6 * unit(h, 5)) * GIANT_SPACING,
-			height,
+			top * (0.22 + 0.78 * growth),
 			tower,
-			tower * (2.3 + 1.1 * unit(h, 6)),
-			smoothstep(0.55, 1.0, growth),
-			decay
+			tower * spread,
+			growth,
+			anvilOn,
+			decay,
+			species,
+			supercell,
+			overshoot,
+			mammatus,
+			arcus,
+			pileus
 		);
 	}
 
@@ -359,11 +422,11 @@ public final class CloudField {
 		for (int dj = -1; dj <= 1; dj++) {
 			for (int di = -1; di <= 1; di++) {
 				Giant g = this.giant(ci + di, cj + dj, t);
-				if (g != null && g.decay() < 0.8) {
-					double r = this.giantBaseRadius(g) * 1.1;
+				if (g != null) {
 					double dx = bx - g.x();
 					double dz = bz - g.z();
-					if (dx * dx + dz * dz < r * r) {
+					double r = this.giantBaseRadius(g) * 1.1;
+					if (g.decay() < 0.8 && dx * dx + dz * dz < r * r || this.arcusTop(g, dx, dz) > 0.0) {
 						return true;
 					}
 				}
@@ -375,6 +438,31 @@ public final class CloudField {
 
 	private double giantBaseRadius(Giant g) {
 		return g.tower() * 1.15 * (1.0 - g.decay()) + 0.25 * g.tower();
+	}
+
+	/**
+	 * Height of the shelf cloud above the cloud base at this offset from the storm centre, 0 where
+	 * there is none: a wedge along the leading edge, highest where it meets the storm.
+	 */
+	private double arcusTop(Giant g, double dx, double dz) {
+		if (g.arcus() <= 0.0) {
+			return 0.0;
+		}
+
+		double d = Math.hypot(dx, dz);
+		// From the foot of the tower outwards.
+		double inner = g.tower() * 1.05 * (1.0 - g.decay());
+		double width = g.tower() * (g.supercell() ? 1.2 : 0.85);
+		if (d < inner || d > inner + width) {
+			return 0.0;
+		}
+
+		// The storm moves with the wind: the gust front bulges out ahead of it.
+		CloudShape s = this.shape;
+		double ahead = (dx * Math.cos(s.windAngle()) + dz * Math.sin(s.windAngle())) / d;
+		double arc = smoothstep(0.3, 0.75, ahead);
+		double outward = (d - inner) / width;
+		return g.arcus() * arc * Math.sqrt(1.0 - outward) * (g.supercell() ? 120.0 : 85.0);
 	}
 
 	/** The layers a giant cumulonimbus fills at this column (union of the storms near it). */
@@ -395,9 +483,11 @@ public final class CloudField {
 	}
 
 	/**
-	 * A tower with cauliflower bulges that narrows a little with height, a flat-topped anvil that
-	 * spreads out downwind (its underside slopes up towards the rim) and a dome overshooting the
-	 * anvil above the strongest updraught. As the storm rains out the tower thins away first.
+	 * A tower with cauliflower bulges that narrows a little with height and a rounded top. Grown
+	 * storms spread out under the tropopause: a flat-topped anvil drifting downwind (incus) or a
+	 * ragged fibrous top (capillatus). Some have an overshooting dome, pouches under the anvil
+	 * (mammatus), a shelf cloud ahead (arcus) or a thin cap over the rising top (pileus); supercells
+	 * have a banded, corkscrewing tower. As the storm rains out the tower thins away first.
 	 */
 	private long giantMask(Giant g, double bx, double bz, double t) {
 		CloudShape s = this.shape;
@@ -414,13 +504,24 @@ public final class CloudField {
 		double wz = dz + warp * this.stormNoise.noise2(bx / 330.0, bz / 330.0 - 7.9);
 		double ca = Math.cos(s.windAngle());
 		double sa = Math.sin(s.windAngle());
+		double centre = Math.hypot(wx, wz);
+		boolean fibrous = g.species() == Species.CAPILLATUS;
 		double height = g.height();
+		if (fibrous) {
+			// No lid: the top rises and falls in tufts.
+			height *= 1.0 + 0.07 * this.stormNoise.noise2(bx / 260.0 - 3.1, bz / 260.0 + 8.7);
+		}
+
+		double along = bx * ca + bz * sa;
+		double across = bz * ca - bx * sa;
+		double dome = 1.0 + 0.06 + 0.07 * g.overshoot();
+		double twist = Math.atan2(wz, wx);
 		int ch = s.cellHeight();
 		long mask = 0L;
 		for (int y = 0; y < s.layers(); y++) {
 			double yb = (y + 0.5) * ch;
 			double hf = yb / height;
-			if (hf > 1.09) {
+			if (hf > dome) {
 				break;
 			}
 
@@ -430,12 +531,25 @@ public final class CloudField {
 			double r = Math.hypot(wx - ca * shift, wz - sa * shift);
 			// A wider skirt at the base, a slight narrowing upwards, thinning as the storm rains out.
 			double tower = g.tower() * (1.0 - 0.12 * hf) * (1.0 + 0.18 * (1.0 - smoothstep(0.0, 0.1, hf))) * (1.0 - g.decay());
+			if (g.supercell()) {
+				// Banded, corkscrewing flanks of a rotating updraught.
+				tower *= 1.0 + 0.11 * Math.sin(yb / 30.0 - twist);
+			}
+
+			if (hf > 0.62) {
+				// Rounded top, until the anvil spreads out over it.
+				double over = Math.min(1.0, (hf - 0.62) / 0.38);
+				tower *= Math.sqrt(Math.max(0.0, 1.0 - over * over));
+			}
+
 			// The anvil spreads out fast at its base: a shelf overhanging the tower, not a cone.
 			double radius = tower + (g.anvil() * (1.0 - 0.35 * g.decay()) - tower) * Math.sqrt(anvil);
 			if (hf > 1.0) {
 				// Flat anvil top; only the overshooting dome rises above it.
-				double over = (hf - 1.0) / 0.09;
-				radius = 0.45 * g.tower() * (1.0 - g.decay()) * Math.sqrt(Math.max(0.0, 1.0 - over * over));
+				double over = (hf - 1.0) / (dome - 1.0);
+				radius = g.overshoot() <= 0.0 ? 0.0
+					: (0.3 + 0.2 * g.overshoot()) * g.tower() * (1.0 - g.decay()) * Math.sqrt(Math.max(0.0, 1.0 - over * over));
+				r = centre;
 			}
 
 			if (radius <= 0.0) {
@@ -444,14 +558,73 @@ public final class CloudField {
 
 			double d = this.detailNoise.noise3(bx / 150.0, yb / 110.0 - t * 3.0, bz / 150.0) * 0.6
 				+ this.detailNoise.noise3(bx / 56.0, yb / 48.0, bz / 56.0) * 0.4;
-			// Cauliflower bulges on the tower; the anvil is smooth with a fibrous rim.
-			double bump = 0.34 - 0.26 * anvil;
+			// Cauliflower bulges on the tower; the anvil is smooth with a fibrous rim; supercells are smoother.
+			double bump = (g.supercell() ? 0.2 : 0.34) - 0.26 * anvil;
+			if (fibrous && anvil > 0.0) {
+				// Streaks drawn out along the high wind, with gaps between them.
+				double fibre = this.detailNoise.noise3(along / 300.0, yb / 40.0, across / 42.0);
+				if (fibre < -0.3 * anvil) {
+					continue;
+				}
+
+				bump += 0.45 * anvil;
+				d = 0.5 * d + 0.5 * fibre;
+			}
+
 			if (r < radius * (1.0 + bump * d)) {
 				mask |= 1L << y;
 			}
 		}
 
+		if (g.mammatus() > 0.0 && mask != 0L) {
+			double shift = (g.anvil() - g.tower()) * 0.55 * g.anvilOn();
+			mask |= this.mammatus(g, mask, centre, Math.hypot(wx - ca * shift, wz - sa * shift), bx, bz, ch);
+		}
+
+		if (g.arcus() > 0.0) {
+			double shelf = this.arcusTop(g, dx, dz) * (1.0 + 0.25 * this.stormNoise.noise2(bx / 60.0, bz / 60.0));
+			int layers = (int) Math.round(shelf / ch);
+			if (layers > 0) {
+				mask |= (1L << Math.min(layers, 62)) - 1L;
+			}
+		}
+
+		if (g.pileus() > 0.0) {
+			// A thin smooth hood arched over the top, wider than the top it caps.
+			double cap = 0.8 * g.tower() * Math.sqrt(g.pileus()) * (1.0 + 0.12 * this.stormNoise.noise2(bx / 90.0, bz / 90.0));
+			if (centre < cap) {
+				double q = centre / cap;
+				double top = g.height() * (g.overshoot() > 0.0 ? dome : 1.0) + 30.0 - 50.0 * q * q;
+				int y = (int) Math.floor(top / ch);
+				if (y >= 0 && y < s.layers()) {
+					mask |= 1L << y;
+				}
+			}
+		}
+
 		return mask;
+	}
+
+	/** Round pouches hanging from the underside of the anvil, away from the tower. */
+	private long mammatus(Giant g, long mask, double centre, double fromAnvil, double bx, double bz, int ch) {
+		int lowest = Long.numberOfTrailingZeros(mask);
+		double underside = (lowest + 0.5) * ch;
+		if (underside < g.height() * 0.55 || centre < g.tower() * (1.0 - g.decay()) * 1.1) {
+			return 0L;
+		}
+
+		// A field of lobes about 160 blocks across, jostled so they do not line up.
+		double jx = 1.3 * this.stormNoise.noise2(bx / 400.0 + 5.5, bz / 400.0);
+		double jz = 1.3 * this.stormNoise.noise2(bx / 400.0, bz / 400.0 + 2.2);
+		double lobe = 0.5 + 0.5 * Math.sin(bx / 50.0 + jx) * Math.sin(bz / 50.0 + jz);
+		double rim = 1.0 - smoothstep(0.7, 1.0, fromAnvil / g.anvil());
+		double sag = g.mammatus() * rim * 96.0 * Math.sqrt(smoothstep(0.3, 1.0, lobe));
+		int layers = Math.min(lowest, (int) Math.round(sag / ch));
+		if (layers <= 0) {
+			return 0L;
+		}
+
+		return ((1L << lowest) - 1L) & ~((1L << (lowest - layers)) - 1L);
 	}
 
 	/** Lifts the cloud deck over hills and cuts away anything still too close to the ground. */

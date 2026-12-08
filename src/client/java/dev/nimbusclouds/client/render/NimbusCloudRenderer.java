@@ -400,7 +400,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 	/**
 	 * Debugging aid: the nearest giant cumulonimbus to a world position, as {x, z, height, tower radius,
-	 * anvil radius} in world blocks, or null.
+	 * anvil radius, species ordinal, supercell (1 or 0)} in world blocks, or null.
 	 */
 	public static double @Nullable [] nearestGiant(double worldX, double worldZ) {
 		Layer layer = INSTANCE.layers[CloudKind.CUMULONIMBUS.ordinal()];
@@ -419,11 +419,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		for (int dj = -2; dj <= 2; dj++) {
 			for (int di = -2; di <= 2; di++) {
 				var g = field.giant(ci + di, cj + dj, m.shape().time());
-				if (g != null && g.anvilOn() > 0.5 && g.decay() < 0.3) {
+				if (g != null && g.growth() > 0.8 && g.decay() < 0.3) {
 					double distance = Math.hypot(g.x() - cx, g.z() - cz);
 					if (distance < bestDistance) {
 						bestDistance = distance;
-						best = new double[]{g.x() - layer.spaceOffsetX, g.z() - layer.spaceOffsetZ, g.height(), g.tower(), g.anvil()};
+						best = new double[]{g.x() - layer.spaceOffsetX, g.z() - layer.spaceOffsetZ, g.height(), g.tower(), g.anvil(), g.species().ordinal(), g.supercell() ? 1 : 0};
 					}
 				}
 			}

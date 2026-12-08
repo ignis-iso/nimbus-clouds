@@ -23,7 +23,13 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
   - **altocúmulos** (~220 blocos acima): campos de flocos pequenos em fileiras, que ficam mais comuns com chuva;
   - **cirros** (~780 acima, na altura das bigornas das tempestades): faixas finas e longas alinhadas com o vento, que continuam iluminadas em rosa e laranja depois que o sol se põe;
   - **nuvens estratosféricas (nacaradas)** (~1300 acima, sempre acima de qualquer tempestade): raras, em ondas finas sobre poucas regiões do céu, com cores de arco-íris pastel que aparecem quando o sol está no horizonte ou logo abaixo dele.
-- **Cumulonimbos gigantes:** de tempos em tempos, uma torre de tempestade com cerca de 850 blocos de altura nasce entre os cúmulos, cresce ao longo de alguns minutos, abre uma bigorna no topo levada pelo vento e depois se desfaz. Elas são raras com tempo bom e comuns com chuva e trovoada. São visíveis a vários quilômetros de distância, o que permite paisagens de pôr do sol com nuvens enormes no horizonte. Embaixo da torre chove.
+- **Cumulonimbos gigantes:** de tempos em tempos, uma torre de tempestade com cerca de 850 blocos de altura nasce entre os cúmulos, cresce ao longo de alguns minutos, abre uma bigorna no topo levada pelo vento e depois se desfaz. Elas são raras com tempo bom e comuns com chuva e trovoada. São visíveis a vários quilômetros de distância, o que permite paisagens de pôr do sol com nuvens enormes no horizonte. Embaixo da torre chove. Cada tempestade sorteia sua forma:
+  - **calvus:** topo arredondado em couve-flor, sem bigorna; para antes da tropopausa (cerca de 500 blocos);
+  - **capillatus:** topo fibroso e desgrenhado, puxado em fiapos pelo vento de altitude, sem tampa plana;
+  - **incus:** a bigorna clássica, de topo plano, espalhada na direção do vento;
+  - **supercélula** (rara): torre mais larga, com faixas em espiral de uma corrente ascendente que gira, e uma bigorna enorme.
+
+  Todas começam arredondadas enquanto crescem. Algumas ganham ainda, por sorte e na fase certa da vida: um **topo de ultrapassagem** (uma cúpula furando a bigorna enquanto a corrente ascendente é forte), **mammatus** (bolsas penduradas sob a bigorna, mais comuns no fim da tempestade), uma **nuvem-prateleira** (arcus) na frente da base, do lado para onde a tempestade anda, e um **pileus** (um capuz liso e fino sobre o topo que sobe rápido).
 
   | Ao pôr do sol, a 3 km | Contra o sol | Visto de cima |
   |---|---|---|
@@ -117,7 +123,7 @@ Para o teste automático, que abre o jogo, cria um mundo e tira screenshots das 
 ./gradlew runClientGameTest
 ```
 
-As imagens ficam em `build/run/clientGameTest/screenshots/`. O teste desliga a névoa do jogo para as capturas mostrarem só as nuvens. Com `NIMBUS_FOCUS=1` ele roda só as cenas da base dos cumulonimbos, do horizonte, de uma torre oca atravessando as nuvens e da mudança de forma.
+As imagens ficam em `build/run/clientGameTest/screenshots/`. O teste desliga a névoa do jogo para as capturas mostrarem só as nuvens. Com `NIMBUS_FOCUS=giants` ele mostra cada espécie de cumulonimbo (de lado, ao entardecer, de frente e por baixo da bigorna); com `NIMBUS_FOCUS=1` ele roda também as cenas da base dos cumulonimbos, do horizonte, de uma torre oca atravessando as nuvens e da mudança de forma.
 
 ## Como funciona
 

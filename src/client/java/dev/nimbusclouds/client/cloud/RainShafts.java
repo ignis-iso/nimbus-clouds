@@ -62,7 +62,10 @@ public final class RainShafts {
 
 				int amount;
 				if (giant) {
-					amount = (column & 3L) != 0L ? 3 : 0;
+					// Only the tower pours: a solid column from the base up. Not the anvil, nor the shelf cloud ahead.
+					int lowest = Long.numberOfTrailingZeros(column);
+					int solid = Long.numberOfTrailingZeros(~(column >>> lowest));
+					amount = lowest <= 1 && solid * shape.cellHeight() > 160 ? 3 : 0;
 				} else {
 					int storm = mesh.storm(dx, dz);
 					double top = (64 - Long.numberOfLeadingZeros(column)) * (double) shape.cellHeight();

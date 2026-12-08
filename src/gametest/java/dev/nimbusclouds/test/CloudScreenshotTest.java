@@ -163,7 +163,42 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			shot(context, world, "time set 11500", "tp @a " + (gx - off) + " -40 " + gz + " -90 -22", "f1_giant_base_evening");
 			shot(context, world, "time set 6000", "tp @a " + (gx - off) + " -40 " + gz + " -90 -22", "f2_giant_base_noon");
 			shot(context, world, "time set 6000", "tp @a " + (gx - (int) (giant[3] * 0.6)) + " -40 " + gz + " -90 -45", "f3_giant_base_near");
+			// Every species in turn, with all its features: side view, shelf cloud ahead, pouches under the anvil.
+			String[] forms = {"calvus", "capillatus", "incus", "supercell"};
+			// No low clouds (the giants do not depend on them): nothing hides the storms.
+			setConfig(context, "coverage", 0.0);
+			for (int form = 0; form < forms.length; form++) {
+				setGiantForm(context, form);
+				context.waitTicks(260);
+				double[] g = findGiant(context);
+				if (g == null) {
+					System.out.println("[nimbus-test] no giant for form " + forms[form]);
+					continue;
+				}
+
+				int x = (int) g[0];
+				int z = (int) g[1];
+				System.out.printf("[nimbus-test] %s at %d,%d height=%.0f tower=%.0f anvil=%.0f species=%.0f supercell=%.0f%n",
+					forms[form], x, z, g[2], g[3], g[4], g[5], g[6]);
+				String side = "tp @a " + x + " -40 " + (z - 2800) + " 0 -16";
+				shot(context, world, "time set 6000", side, "f3s_" + form + "_" + forms[form] + "_side");
+				shot(context, world, "time set 11500", side, "f3t_" + form + "_" + forms[form] + "_evening");
+				// Ahead of the storm (it moves with the wind, about +x): the shelf cloud at its base.
+				shot(context, world, "time set 6000", "tp @a " + (x + (int) (g[3] * 3.5)) + " -40 " + (z + (int) (g[3] * 1.2)) + " 109 -14", "f3u_" + form + "_" + forms[form] + "_front");
+				if (form >= 2) {
+					// Downwind, past the anvil, looking back up at its underside.
+					double reach = g[4] * 1.7;
+					shot(context, world, "time set 6000", "tp @a " + (x + (int) (reach * 0.94)) + " -40 " + (z + (int) (reach * 0.34)) + " 110 -32", "f3v_" + form + "_" + forms[form] + "_mammatus");
+				}
+			}
+
+			setGiantForm(context, -1);
 			setConfig(context, "coverage", 0.5);
+		}
+
+		// NIMBUS_FOCUS=giants stops after the giant storms.
+		if ("giants".equals(System.getenv("NIMBUS_FOCUS"))) {
+			return;
 		}
 
 		int[] storm = findRain(context);
@@ -316,6 +351,17 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				}
 
 				return best;
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+		});
+	}
+
+	/** Forces every giant storm to one form (0 calvus .. 3 supercell, all features on), or -1 for chance. */
+	private static void setGiantForm(ClientGameTestContext context, int form) {
+		context.runOnClient(mc -> {
+			try {
+				Class.forName("dev.nimbusclouds.client.cloud.CloudField").getField("debugForm").setInt(null, form);
 			} catch (ReflectiveOperationException e) {
 				throw new RuntimeException(e);
 			}
