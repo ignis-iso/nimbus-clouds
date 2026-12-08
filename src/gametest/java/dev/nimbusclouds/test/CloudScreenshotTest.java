@@ -130,6 +130,14 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			setFlag(context, "terrainInteraction", false);
 			terrainShots(context, world, "_off");
 			setFlag(context, "terrainInteraction", true);
+			// Improved transparency (OIT): the game blends the clouds into the frame its own way.
+			setImprovedTransparency(context, true);
+			context.waitTicks(20);
+			shot(context, world, "time set 3000", "tp @a 0 160 0 -60 -20", "1_day_below_oit");
+			shot(context, world, "time set 12000", "tp @a 0 170 0 90 -18", "3_sunset_below_oit");
+			shot(context, world, "time set 6000", "tp @a 0 230 0 -60 0", "6_level_oit");
+			terrainShots(context, world, "_oit");
+			setImprovedTransparency(context, false);
 			setConfig(context, "coverage", 0.5);
 
 			world.getServer().runCommand("weather thunder");
@@ -392,6 +400,10 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			context.takeScreenshot(String.format("%s_%02d_t%d", name, frame, Math.floorMod(tick, 200L)));
 			context.waitTicks(2);
 		}
+	}
+
+	private static void setImprovedTransparency(ClientGameTestContext context, boolean value) {
+		context.runOnClient(mc -> mc.options.improvedTransparency().set(value));
 	}
 
 	private static void setMorph(ClientGameTestContext context, boolean value) {
