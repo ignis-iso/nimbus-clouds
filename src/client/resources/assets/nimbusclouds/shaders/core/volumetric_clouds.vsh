@@ -52,8 +52,15 @@ const vec3[] normals = vec3[](
 // How much open sky each face sees: tops are brightest, undersides darkest.
 const float[] skyView = float[](0.70, 1.0, 0.86, 0.86, 0.90, 0.90);
 
+// CloudFaces holds four bytes per texel: a face is two texels, and the data after the faces
+// starts on whole texels, so a pair of bytes at an even offset is always in one texel.
 int fetchByte(int index) {
-    return texelFetch(CloudFaces, index).r;
+    return texelFetch(CloudFaces, index >> 2)[index & 3];
+}
+
+ivec2 fetchPair(int index) {
+    ivec4 t = texelFetch(CloudFaces, index >> 2);
+    return (index & 2) == 0 ? t.xy : t.zw;
 }
 
 float hash(ivec3 p) {
@@ -65,7 +72,7 @@ float hash(ivec3 p) {
 // Local wind at a column, in blocks per second (bilinear between the grid nodes).
 vec2 flowNode(ivec2 n) {
     int b = FlowGrid.w + (n.y * FlowGrid.z + n.x) * 2;
-    return vec2(float(fetchByte(b)), float(fetchByte(b + 1))) / 16.0;
+    return vec2(fetchPair(b)) / 16.0;
 }
 
 vec2 flowAt(vec2 cell) {
@@ -91,14 +98,16 @@ float skyDrop(vec2 xz) {
 
 void main() {
     int quadVertex = gl_VertexIndex % 4;
-    int base = (gl_VertexIndex / 4) * 8;
+    int base = (gl_VertexIndex / 4) * 2;
+    ivec4 head = texelFetch(CloudFaces, base);
+    ivec4 tail = texelFetch(CloudFaces, base + 1);
 
-    int cellX = (fetchByte(base) & 255) | (fetchByte(base + 1) << 8);
-    int cellZ = (fetchByte(base + 2) & 255) | (fetchByte(base + 3) << 8);
-    int yAndInside = fetchByte(base + 4);
-    int dirAndStorm = fetchByte(base + 5);
-    int occlusion = fetchByte(base + 6);
-    int sunByte = fetchByte(base + 7);
+    int cellX = (head.x & 255) | (head.y << 8);
+    int cellZ = (head.z & 255) | (head.w << 8);
+    int yAndInside = tail.x;
+    int dirAndStorm = tail.y;
+    int occlusion = tail.z;
+    int sunByte = tail.w;
 
     int cellY = yAndInside & 63;
     bool inside = (yAndInside & 64) != 0;
@@ -142,7 +151,7 @@ void main() {
     // settle onto the cells over the step, so nothing jumps when this mesh takes over.
     if (!inside && StormGrid.z >= 0) {
         int b = StormGrid.z + (gridCorner.y * StormGrid.y + gridCorner.x) * 2;
-        vec2 settle = vec2(float(fetchByte(b)), float(fetchByte(b + 1))) / 200.0;
+        vec2 settle = vec2(fetchPair(b)) / 200.0;
         pos.xz += settle * CellSize.xz * (1.0 - smoothstep(0.0, 1.0, morph));
     }
     pos.y -= skyDrop(pos.xz);
@@ -192,7 +201,7 @@ void main() {
     // A touch of per-voxel variation, like the uneven surface of a real cloud.
     // The wind has moved this voxel from another cell over the step: blend from that cell's touch.
     float variation = hash(ivec3(worldCell.x, cellY, worldCell.y) * 7 + ivec3(direction));
-    if (!inside && FlowGrid.z >= 2 && morph < 1.0) {
+    if (!inside && FlowGrid.z >= 2 && morph < 1.0 && detail > 0.0) {
         ivec2 oldCell = worldCell - ivec2(round(flowAt(vec2(cellX, cellZ) + 0.5) * 10.0 / CellSize.x));
         variation = mix(hash(ivec3(oldCell.x, cellY, oldCell.y) * 7 + ivec3(direction)), variation, morph);
     }

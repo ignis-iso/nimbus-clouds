@@ -27,12 +27,21 @@ public final class NimbusPipelines {
 		.withUniform("CloudTerrain", UniformType.TEXEL_BUFFER, GpuFormat.R16_SINT)
 		.build();
 
+	/**
+	 * Like vanilla's CLOUD_INFO, but the faces are read four bytes at a time: a face is two reads
+	 * instead of eight, which matters with millions of vertices.
+	 */
+	private static final BindGroupLayout CLOUD_INFO = BindGroupLayout.builder()
+		.withUniform("CloudInfo", UniformType.UNIFORM_BUFFER)
+		.withUniform("CloudFaces", UniformType.TEXEL_BUFFER, GpuFormat.RGBA8_SINT)
+		.build();
+
 	private static final RenderPipeline.Snippet SNIPPET = RenderPipeline.builder(RenderPipelines.MATRICES_FOG_SNIPPET)
 		.withVertexShader(SHADER)
 		.withFragmentShader(SHADER)
 		.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
 		.withPrimitiveTopology(PrimitiveTopology.QUADS)
-		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
+		.withBindGroupLayout(CLOUD_INFO)
 		.withBindGroupLayout(TERRAIN)
 		.withDepthStencilState(DepthStencilState.DEFAULT)
 		.buildSnippet();

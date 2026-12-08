@@ -171,6 +171,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			return;
 		}
 
+		// NIMBUS_FOCUS=perf measures frame times (no screenshots).
+		if ("perf".equals(System.getenv("NIMBUS_FOCUS"))) {
+			perfRuns(context, world);
+			return;
+		}
+
 		// NIMBUS_FOCUS=height compares cloud base heights seen from sea level.
 		if ("height".equals(System.getenv("NIMBUS_FOCUS"))) {
 			heightShots(context, world);
@@ -273,6 +279,25 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		context.takeScreenshot(name);
 		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " cloudStatus=" + mc.options.cloudStatus().get()
 			+ " range=" + mc.options.cloudRange().get() + " rd=" + mc.options.renderDistance().get() + " " + rendererState()));
+	}
+
+	private static void setProfiling(ClientGameTestContext context, boolean on) {
+		context.runOnClient(mc -> {
+			try {
+				Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer").getField("profiling").setBoolean(null, on);
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+		});
+	}
+
+	private static String timings() {
+		try {
+			Class<?> c = Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer");
+			return (String) c.getMethod("timings").invoke(c.getField("INSTANCE").get(null));
+		} catch (ReflectiveOperationException e) {
+			return "unavailable: " + e;
+		}
 	}
 
 	private static String rendererState() {
@@ -385,6 +410,42 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		farShot(context, world, "tp @a 0 600 0 -60 0", "f3j_horizon_above");
 		context.runOnClient(mc -> mc.options.renderDistance().set(5));
 		setFlag(context, "giantStorms", true);
+	}
+
+	/**
+	 * Average frame time with the clouds off and with growing reach, from the ground and from above the
+	 * clouds. Each tick renders one frame, so wall time per tick is the frame time (plus a tick).
+	 */
+	private static void perfRuns(ClientGameTestContext context, TestSingleplayerContext world) {
+		context.runOnClient(mc -> {
+			mc.options.renderDistance().set(12);
+			mc.options.cloudRange().set(64);
+		});
+		setInt(context, "heightOffset", 64);
+		setInt(context, "maxDistance", 4096);
+		setProfiling(context, true);
+		world.getServer().runCommand("time set 6000");
+		String[][] cameras = {{"ground", "tp @a 0 -50 0 -60 -5"}, {"above", "tp @a 0 420 0 -60 10"}};
+		String only = System.getenv("NIMBUS_PERF");
+		for (String[] camera : cameras) {
+			world.getServer().runCommand(camera[1]);
+			context.waitTicks(200);
+			for (int far : new int[] {-1, 0, 4096, 16384}) {
+				String label = far < 0 ? "off" : "far" + far;
+				if (only != null && !only.contains(label)) continue;
+				context.runOnClient(mc -> mc.options.cloudStatus().set(far < 0 ? net.minecraft.client.CloudStatus.OFF : net.minecraft.client.CloudStatus.FANCY));
+				if (far >= 0) setInt(context, "farDistance", far);
+				context.waitTicks(500);
+				String name = camera[0] + "_" + label;
+				context.runOnClient(mc -> System.out.println(String.format("[NimbusPerf] %-18s %s | %s", name, timings(), rendererState())));
+			}
+		}
+
+		setProfiling(context, false);
+		context.runOnClient(mc -> mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.FANCY));
+		setInt(context, "farDistance", 4096);
+		setInt(context, "maxDistance", 1280);
+		setInt(context, "heightOffset", 0);
 	}
 
 	/** The clouds from sea level with the base at several minimum heights (0 = vanilla height). */
