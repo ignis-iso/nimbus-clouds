@@ -23,6 +23,13 @@ loom {
 			sourceSet sourceSets.client
 		}
 	}
+
+	// Pick the game's graphics backend for runs and tests: -PgraphicsBackend=opengl (or vulkan).
+	if (project.hasProperty("graphicsBackend")) {
+		runs.configureEach {
+			programArgs("--graphicsBackend", project.property("graphicsBackend").toString())
+		}
+	}
 }
 
 dependencies {
