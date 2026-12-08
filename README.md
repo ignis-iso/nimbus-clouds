@@ -23,6 +23,11 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
   - **altocúmulos** (~220 blocos acima): campos de flocos pequenos em fileiras, que ficam mais comuns com chuva;
   - **cirros** (~480 acima): faixas finas e longas alinhadas com o vento, que continuam iluminadas em rosa e laranja depois que o sol se põe;
   - **nuvens estratosféricas (nacaradas)** (~900 acima): raras, em ondas finas sobre poucas regiões do céu, com cores de arco-íris pastel que aparecem quando o sol está no horizonte ou logo abaixo dele.
+- **Cumulonimbos gigantes:** de tempos em tempos, uma torre de tempestade com quase um quilômetro de altura nasce entre os cúmulos, cresce ao longo de alguns minutos, abre uma bigorna no topo levada pelo vento e depois se desfaz. Elas são raras com tempo bom e comuns com chuva e trovoada. São visíveis a vários quilômetros de distância, o que permite paisagens de pôr do sol com nuvens enormes no horizonte. Embaixo da torre chove.
+
+  | Ao pôr do sol, a 3 km | Contra o sol | Visto de cima |
+  |---|---|---|
+  | ![](docs/screenshots/giant_sunset.png) | ![](docs/screenshots/giant_backlit.png) | ![](docs/screenshots/giant_above.png) |
 - **Nuvens distantes (LOD):** depois da malha detalhada vem uma segunda malha com blocos maiores, que leva as nuvens até o horizonte. Com Distant Horizons ou Voxy ela acompanha a distância de renderização deles. A malha detalhada termina exatamente onde a distante começa, e com a distância as nuvens vão entrando na névoa do horizonte.
 
   | Nuvens distantes ligadas | Desligadas |
@@ -88,6 +93,7 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Nuvens médias (altocúmulos) | 30% | Cobertura da camada média; aumenta com chuva. 0 desliga |
 | Nuvens altas (cirros) | 40% | Cobertura dos cirros; diminui com chuva. 0 desliga |
 | Nuvens estratosféricas | ligado | Nuvens nacaradas raras, bem no alto |
+| Cumulonimbos gigantes | ligado | Torres de tempestade de quase 1 km com bigorna, visíveis de longe |
 
 ## Compilar
 

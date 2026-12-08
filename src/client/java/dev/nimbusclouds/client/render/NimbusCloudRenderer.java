@@ -325,6 +325,14 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			return 0.0F;
 		}
 
+		// Under a giant cumulonimbus it pours (until its tower has rained out, leaving the anvil aloft).
+		Layer giant = INSTANCE.layers[CloudKind.CUMULONIMBUS.ordinal()];
+		CloudMesher.Mesh gm = giant.mesh;
+		int[] gcell = giant.cellAt(worldX, worldZ);
+		if (gm != null && gcell != null && (gm.column(gcell[0], gcell[1]) & 3L) != 0L) {
+			return 1.0F;
+		}
+
 		Layer low = INSTANCE.layers[CloudKind.CUMULUS.ordinal()];
 		CloudMesher.Mesh m = low.mesh;
 		int[] cell = low.cellAt(worldX, worldZ);
@@ -344,6 +352,40 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 		double top = (64 - Long.numberOfLeadingZeros(column)) * m.shape().cellHeight();
 		return top > m.shape().thickness() * 1.5 ? 0.4F : 0.0F;
+	}
+
+	/**
+	 * Debugging aid: the nearest giant cumulonimbus to a world position, as {x, z, height, tower radius,
+	 * anvil radius} in world blocks, or null.
+	 */
+	public static double @Nullable [] nearestGiant(double worldX, double worldZ) {
+		Layer layer = INSTANCE.layers[CloudKind.CUMULONIMBUS.ordinal()];
+		CloudMesher.Mesh m = layer.mesh;
+		if (m == null) {
+			return null;
+		}
+
+		dev.nimbusclouds.client.cloud.CloudField field = new dev.nimbusclouds.client.cloud.CloudField(m.shape());
+		double cx = worldX + layer.spaceOffsetX;
+		double cz = worldZ + layer.spaceOffsetZ;
+		int ci = (int) Math.floor(cx / dev.nimbusclouds.client.cloud.CloudField.GIANT_SPACING);
+		int cj = (int) Math.floor(cz / dev.nimbusclouds.client.cloud.CloudField.GIANT_SPACING);
+		double[] best = null;
+		double bestDistance = Double.MAX_VALUE;
+		for (int dj = -2; dj <= 2; dj++) {
+			for (int di = -2; di <= 2; di++) {
+				var g = field.giant(ci + di, cj + dj, m.shape().time());
+				if (g != null && g.anvilOn() > 0.5 && g.decay() < 0.3) {
+					double distance = Math.hypot(g.x() - cx, g.z() - cz);
+					if (distance < bestDistance) {
+						bestDistance = distance;
+						best = new double[]{g.x() - layer.spaceOffsetX, g.z() - layer.spaceOffsetZ, g.height(), g.tower(), g.anvil()};
+					}
+				}
+			}
+		}
+
+		return best;
 	}
 
 	/**
@@ -419,11 +461,22 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				thickness = config.cellHeight;
 				layers = kind.fixedLayers;
 			}
-			default -> {
+			case STRATOSPHERIC -> {
 				coverage = config.stratosphericClouds ? 1.0 : 0.0;
 				thickness = config.cellHeight;
 				layers = kind.fixedLayers;
 			}
+			default -> {
+				coverage = config.giantStorms ? 1.0 : 0.0;
+				thickness = config.thickness;
+				layers = kind.fixedLayers;
+			}
+		}
+
+		// Chance of a giant cumulonimbus per cell of its grid: storms and thunder make them common.
+		double giants = 0.0;
+		if (config.giantStorms && (kind == CloudKind.CUMULUS || kind == CloudKind.CUMULONIMBUS)) {
+			giants = Math.round(Math.min(1.0, 0.15 + 0.8 * config.stormFrequency + rain * 0.15 + thunder * 0.5) * 20.0) / 20.0;
 		}
 
 		if (coverage <= 0.0) {
@@ -438,7 +491,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		return new CloudShape(
 			kind.seed(seed),
 			config.cellWidth * kind.widthScale,
-			config.cellHeight,
+			config.cellHeight * kind.heightScale,
 			layers,
 			Math.round(coverage * 50.0) / 50.0,
 			thickness,
@@ -452,7 +505,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			config.windVariation,
 			config.convergence,
 			kind,
-			Math.toRadians(config.windDirection)
+			Math.toRadians(config.windDirection),
+			giants
 		);
 	}
 
@@ -460,7 +514,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private static CloudShape coarser(CloudShape s, int cellWidth, int cellHeight) {
 		return new CloudShape(
 			s.seed(), cellWidth, cellHeight, CloudShape.layersFor(s.thickness(), cellHeight), s.coverage(), s.thickness(), s.stormThreshold(),
-			s.time(), s.lightX(), s.lightY(), s.lightZ(), s.windTime(), s.windVariation(), s.convergence(), s.kind(), s.windAngle()
+			s.time(), s.lightX(), s.lightY(), s.lightZ(), s.windTime(), s.windVariation(), s.convergence(), s.kind(), s.windAngle(), s.giantStorms()
 		);
 	}
 

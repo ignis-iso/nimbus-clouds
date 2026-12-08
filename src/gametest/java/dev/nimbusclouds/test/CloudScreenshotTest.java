@@ -55,6 +55,23 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				context.waitTicks(100);
 				shot(context, world, "time set 6000", tp, "6i_local_rain_later");
 			}
+			// Giant cumulonimbus: seen from afar at sunset (sun behind it and behind us), from under it and from above.
+			double[] giant = findGiant(context);
+			if (giant == null) {
+				System.out.println("[nimbus-test] no giant cumulonimbus found");
+			} else {
+				int gx = (int) giant[0];
+				int gz = (int) giant[1];
+				System.out.printf("[nimbus-test] giant at %d,%d height=%.0f tower=%.0f anvil=%.0f%n", gx, gz, giant[2], giant[3], giant[4]);
+				// Fewer low clouds in the way, as on the evening of a summer storm.
+				setConfig(context, "coverage", 0.3);
+				shot(context, world, "time set 12000", "tp @a " + (gx + 3200) + " 120 " + gz + " 90 -14", "6j_giant_sunset_backlit");
+				shot(context, world, "time set 12000", "tp @a " + (gx - 3200) + " 120 " + gz + " -90 -14", "6k_giant_sunset_lit");
+				shot(context, world, "time set 6000", "tp @a " + (gx - 3200) + " 120 " + gz + " -90 -14", "6l_giant_noon");
+				setConfig(context, "coverage", 0.5);
+				shot(context, world, "time set 6000", "tp @a " + gx + " 90 " + gz + " -60 -60", "6m_giant_below");
+				shot(context, world, "time set 6000", "tp @a " + (gx - 1800) + " 1400 " + gz + " -90 20", "6n_giant_above");
+			}
 			setConfig(context, "stormFrequency", 0.35);
 			// Same spot seen from straight above, 30 s apart: columns drift with their local wind.
 			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "6b_top_t0");
@@ -206,6 +223,18 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				}
 
 				return best;
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+		});
+	}
+
+	/** The nearest grown giant cumulonimbus as {x, z, height, tower radius, anvil radius}, or null. */
+	private static double[] findGiant(ClientGameTestContext context) {
+		return context.computeOnClient(mc -> {
+			try {
+				Class<?> c = Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer");
+				return (double[]) c.getMethod("nearestGiant", double.class, double.class).invoke(null, 0.0, 0.0);
 			} catch (ReflectiveOperationException e) {
 				throw new RuntimeException(e);
 			}

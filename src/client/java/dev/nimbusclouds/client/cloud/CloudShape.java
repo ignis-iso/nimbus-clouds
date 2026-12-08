@@ -20,10 +20,12 @@ package dev.nimbusclouds.client.cloud;
  * @param convergence    0..1, how strongly converging air piles clouds up and merges them
  * @param kind           which cloud level this is
  * @param windAngle      mean wind direction in radians (cirrus streaks line up with it)
+ * @param giantStorms    0..1, chance that a giant cumulonimbus grows in each cell of its grid (0 = none)
  */
 public record CloudShape(
 	long seed, int cellWidth, int cellHeight, int layers, double coverage, double thickness, double stormThreshold, double time,
-	float lightX, float lightY, float lightZ, double windTime, double windVariation, double convergence, CloudKind kind, double windAngle
+	float lightX, float lightY, float lightZ, double windTime, double windVariation, double convergence, CloudKind kind, double windAngle,
+	double giantStorms
 ) {
 	public boolean hasWind() {
 		return this.windVariation > 0.0 || this.convergence > 0.0;

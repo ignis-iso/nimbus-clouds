@@ -73,6 +73,8 @@ public final class NimbusConfig {
 	public boolean shaderPackClouds = true;
 	/** Visual only: sunlight (and moonlight) dims while a cloud passes in front of the sun. */
 	public boolean cloudShade = true;
+	/** Giant cumulonimbus, up to about a kilometre tall with an anvil on top; more with storms and thunder. */
+	public boolean giantStorms = true;
 	/** Rare, very high nacreous clouds that shine in rainbow colours at sunrise and sunset. */
 	public boolean stratosphericClouds = true;
 	/** Cap on cloud view distance, in blocks. The vanilla "Cloud Distance" option also applies. */

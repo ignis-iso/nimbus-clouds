@@ -12,6 +12,7 @@ package dev.nimbusclouds.client.cloud;
  * @param opacity        opacity relative to the configured opacity
  * @param iridescence    0..1, rainbow sheen at sunrise and sunset (nacreous clouds)
  * @param softShading    0..1, how much of the self-shadowing is washed out (thin clouds are lit through)
+ * @param heightScale    voxel height relative to the configured voxel height
  */
 public enum CloudKind {
 	/** Cumulus and cumulonimbus: the tall voxel clouds, with storm cells. */
@@ -21,7 +22,12 @@ public enum CloudKind {
 	/** Cirrus: long thin streaks of ice drawn out by the high wind. */
 	CIRRUS(480, 2, 1, 2.2, 1.6, 0.5F, 0.0F, 0.8F),
 	/** Polar stratospheric (nacreous) clouds: rare, wavy, iridescent at twilight. */
-	STRATOSPHERIC(900, 4, 1, 0.6, 2.0, 0.42F, 1.0F, 1.0F);
+	STRATOSPHERIC(900, 4, 1, 0.6, 2.0, 0.42F, 1.0F, 1.0F),
+	/**
+	 * Giant cumulonimbus: towers up to about a kilometre with an anvil on top, seen from far away.
+	 * Same clouds space, wind and noise as the low level (they rise out of it); much bigger voxels.
+	 */
+	CUMULONIMBUS(0, 4, CloudShape.MAX_LAYERS, 1.0, 1.5, 1.0F, 0.0F, 0.0F, 4);
 
 	public final int altitude;
 	public final int widthScale;
@@ -31,8 +37,15 @@ public enum CloudKind {
 	public final float opacity;
 	public final float iridescence;
 	public final float softShading;
+	public final int heightScale;
 
 	CloudKind(int altitude, int widthScale, int layers, double windFactor, double radiusFactor, float opacity, float iridescence, float softShading) {
+		this(altitude, widthScale, layers, windFactor, radiusFactor, opacity, iridescence, softShading, 1);
+	}
+
+	CloudKind(
+		int altitude, int widthScale, int layers, double windFactor, double radiusFactor, float opacity, float iridescence, float softShading, int heightScale
+	) {
 		this.altitude = altitude;
 		this.widthScale = widthScale;
 		this.fixedLayers = layers;
@@ -41,10 +54,16 @@ public enum CloudKind {
 		this.opacity = opacity;
 		this.iridescence = iridescence;
 		this.softShading = softShading;
+		this.heightScale = heightScale;
 	}
 
 	/** Decorrelates the noise of different levels. */
 	public long seed(long seed) {
+		if (this == CUMULONIMBUS) {
+			// The giant storms and the low clouds must agree on where the storms stand.
+			return seed;
+		}
+
 		return seed ^ (this.ordinal() * 0x5DEECE66DL + 0x2545F4914F6CDD1DL * this.ordinal());
 	}
 }

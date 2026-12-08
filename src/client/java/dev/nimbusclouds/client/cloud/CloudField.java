@@ -90,8 +90,18 @@ public final class CloudField {
 			return switch (s.kind()) {
 				case ALTOCUMULUS -> this.altocumulus(bx, bz, t, compression);
 				case CIRRUS -> this.cirrus(bx, bz, t);
+				case CUMULONIMBUS -> this.giantColumn(bx, bz, t);
 				default -> this.stratospheric(bx, bz, t);
 			};
+		}
+
+		// A giant cumulonimbus stands here: its own (taller-voxel) mesh draws it, not this one.
+		if (s.giantStorms() > 0.0 && this.underGiant(bx, bz, t)) {
+			if (stormOut != null) {
+				stormOut[index] = 0;
+			}
+
+			return 0L;
 		}
 
 		// Terrain is fixed in the world while the clouds drift: look it up where this column is right now.
@@ -256,6 +266,167 @@ public final class CloudField {
 		double wave = Math.sin(along / 150.0 + bend);
 		double grain = this.detailNoise.noise2(bx / 90.0, bz / 90.0) * 0.35;
 		return Math.min(1.0, presence) * 0.9 + wave * 0.45 + grain - 0.55 > 0.0 ? 1L : 0L;
+	}
+
+	/** At most one giant cumulonimbus per cell of this grid, in blocks of cloud space. */
+	public static final double GIANT_SPACING = 4500.0;
+	/** A giant storm grows, matures, rains out and leaves its anvil over this many seconds. */
+	private static final double GIANT_LIFE_SECONDS = 2400.0;
+	/** Share of its life a storm exists; the rest of the time its grid cell stays empty. */
+	private static final double GIANT_ACTIVE = 0.72;
+
+	/**
+	 * One giant cumulonimbus as it is now.
+	 *
+	 * @param x       centre of its base, cloud space
+	 * @param height  current height of the anvil top above the cloud base, in blocks
+	 * @param tower   radius of the tower at its base
+	 * @param anvil   radius of the full anvil
+	 * @param anvilOn 0..1, how far the anvil has spread
+	 * @param decay   0..1, how far the tower has rained out (the anvil lingers)
+	 */
+	public record Giant(double x, double z, double height, double tower, double anvil, double anvilOn, double decay) {
+	}
+
+	private static long mixBits(long h) {
+		h = (h ^ (h >>> 33)) * 0xFF51AFD7ED558CCDL;
+		h = (h ^ (h >>> 33)) * 0xC4CEB9FE1A85EC53L;
+		return h ^ (h >>> 33);
+	}
+
+	private static double unit(long h, int k) {
+		return (mixBits(h + k * 0x9E3779B97F4A7C15L) >>> 11) * 0x1.0p-53;
+	}
+
+	/** The giant storm of grid cell (i, j) at noise time t, or null when there is none right now. */
+	public Giant giant(int i, int j, double t) {
+		CloudShape s = this.shape;
+		long h = mixBits(s.seed() * 31L + i * 0x632BE59BD9B4E019L + j * 0x85157AF5L);
+		if (unit(h, 0) >= s.giantStorms()) {
+			return null;
+		}
+
+		// Noise time runs at 1/600 of the evolution-scaled seconds.
+		double life = t * 600.0 / GIANT_LIFE_SECONDS + unit(h, 1);
+		double phase = life - Math.floor(life);
+		if (phase >= GIANT_ACTIVE) {
+			return null;
+		}
+
+		double growth = smoothstep(0.0, 0.22, phase);
+		double decay = smoothstep(0.5, GIANT_ACTIVE, phase);
+		double tower = 170.0 + 150.0 * unit(h, 2);
+		double height = (680.0 + 380.0 * unit(h, 3)) * (0.22 + 0.78 * growth);
+		return new Giant(
+			(i + 0.2 + 0.6 * unit(h, 4)) * GIANT_SPACING,
+			(j + 0.2 + 0.6 * unit(h, 5)) * GIANT_SPACING,
+			height,
+			tower,
+			tower * (2.3 + 1.1 * unit(h, 6)),
+			smoothstep(0.55, 1.0, growth),
+			decay
+		);
+	}
+
+	/** Whether the tower of a giant storm stands at this column (the low clouds leave room for it). */
+	private boolean underGiant(double bx, double bz, double t) {
+		int ci = (int) Math.floor(bx / GIANT_SPACING);
+		int cj = (int) Math.floor(bz / GIANT_SPACING);
+		for (int dj = -1; dj <= 1; dj++) {
+			for (int di = -1; di <= 1; di++) {
+				Giant g = this.giant(ci + di, cj + dj, t);
+				if (g != null && g.decay() < 0.8) {
+					double r = this.giantBaseRadius(g) * 1.1;
+					double dx = bx - g.x();
+					double dz = bz - g.z();
+					if (dx * dx + dz * dz < r * r) {
+						return true;
+					}
+				}
+			}
+		}
+
+		return false;
+	}
+
+	private double giantBaseRadius(Giant g) {
+		return g.tower() * 1.15 * (1.0 - g.decay()) + 0.25 * g.tower();
+	}
+
+	/** The layers a giant cumulonimbus fills at this column (union of the storms near it). */
+	private long giantColumn(double bx, double bz, double t) {
+		int ci = (int) Math.floor(bx / GIANT_SPACING);
+		int cj = (int) Math.floor(bz / GIANT_SPACING);
+		long mask = 0L;
+		for (int dj = -1; dj <= 1; dj++) {
+			for (int di = -1; di <= 1; di++) {
+				Giant g = this.giant(ci + di, cj + dj, t);
+				if (g != null) {
+					mask |= this.giantMask(g, bx, bz, t);
+				}
+			}
+		}
+
+		return mask;
+	}
+
+	/**
+	 * A tower with cauliflower bulges that narrows a little with height, a flat-topped anvil that
+	 * spreads out downwind (its underside slopes up towards the rim) and a dome overshooting the
+	 * anvil above the strongest updraught. As the storm rains out the tower thins away first.
+	 */
+	private long giantMask(Giant g, double bx, double bz, double t) {
+		CloudShape s = this.shape;
+		double dx = bx - g.x();
+		double dz = bz - g.z();
+		double reach = g.anvil() * 1.9;
+		if (dx * dx + dz * dz > reach * reach) {
+			return 0L;
+		}
+
+		// A ragged outline instead of a circle.
+		double warp = 0.24 * g.tower();
+		double wx = dx + warp * this.stormNoise.noise2(bx / 330.0 + 11.3, bz / 330.0);
+		double wz = dz + warp * this.stormNoise.noise2(bx / 330.0, bz / 330.0 - 7.9);
+		double ca = Math.cos(s.windAngle());
+		double sa = Math.sin(s.windAngle());
+		double height = g.height();
+		int ch = s.cellHeight();
+		long mask = 0L;
+		for (int y = 0; y < s.layers(); y++) {
+			double yb = (y + 0.5) * ch;
+			double hf = yb / height;
+			if (hf > 1.09) {
+				break;
+			}
+
+			double anvil = smoothstep(0.74, 0.9, hf) * g.anvilOn();
+			double shift = (g.anvil() - g.tower()) * 0.55 * anvil;
+			double r = Math.hypot(wx - ca * shift, wz - sa * shift);
+			// A wider skirt at the base, a slight narrowing upwards, thinning as the storm rains out.
+			double tower = g.tower() * (1.0 - 0.12 * hf) * (1.0 + 0.18 * (1.0 - smoothstep(0.0, 0.1, hf))) * (1.0 - g.decay());
+			// The anvil spreads out fast at its base: a shelf overhanging the tower, not a cone.
+			double radius = tower + (g.anvil() * (1.0 - 0.35 * g.decay()) - tower) * Math.sqrt(anvil);
+			if (hf > 1.0) {
+				// Flat anvil top; only the overshooting dome rises above it.
+				double over = (hf - 1.0) / 0.09;
+				radius = 0.45 * g.tower() * (1.0 - g.decay()) * Math.sqrt(Math.max(0.0, 1.0 - over * over));
+			}
+
+			if (radius <= 0.0) {
+				continue;
+			}
+
+			double d = this.detailNoise.noise3(bx / 150.0, yb / 110.0 - t * 3.0, bz / 150.0) * 0.6
+				+ this.detailNoise.noise3(bx / 56.0, yb / 48.0, bz / 56.0) * 0.4;
+			// Cauliflower bulges on the tower; the anvil is smooth with a fibrous rim.
+			double bump = 0.34 - 0.26 * anvil;
+			if (r < radius * (1.0 + bump * d)) {
+				mask |= 1L << y;
+			}
+		}
+
+		return mask;
 	}
 
 	/** Lifts the cloud deck over hills and cuts away anything still too close to the ground. */

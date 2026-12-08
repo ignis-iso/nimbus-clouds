@@ -121,7 +121,9 @@ void main() {
     vec3 normal = inside ? -normals[direction] : normals[direction];
     // Far away, tops, sides and undersides shrink below a pixel and alternate as the camera moves:
     // the contrast between face directions fades with distance, so the distance stays calm.
-    float detail = 1.0 - smoothstep(160.0, 1100.0, horizontal);
+    // Giant storms are built of much bigger voxels: they keep their relief three times farther.
+    float reliefScale = LayerStyle.w > 3.5 ? 3.0 : 1.0;
+    float detail = 1.0 - smoothstep(160.0 * reliefScale, 1100.0 * reliefScale, horizontal);
 
     // Shaded parts take the colour of the sky; hollows and the depths of big towers are deeper.
     float ambientLight = skyView[direction] * (1.0 - 0.30 * ao) * (1.0 - 0.28 * skyOcclusion);
@@ -164,6 +166,8 @@ void main() {
     vec3 dayLight = mix(CloudColor.rgb, max(CloudColor.rgb, vec3(0.9)), LayerStyle.y * clamp(SunsetColor.w * 1.5, 0.0, 1.0));
     color = clamp(color * dayLight, 0.0, 1.0);
     // Aerial perspective: far clouds sink into the colour of the horizon instead of turning see-through.
-    color = mix(color, FogColor.rgb, 0.8 * smoothstep(hazeEnd * 0.12, hazeEnd, horizontal));
+    // Giant storms stand out from far away, as they do over the plains on a summer evening.
+    float hazeMax = LayerStyle.w > 3.5 ? 0.55 : 0.8;
+    color = mix(color, FogColor.rgb, hazeMax * smoothstep(hazeEnd * 0.12, hazeEnd, horizontal));
     vertexColor = vec4(color, alpha);
 }
