@@ -23,6 +23,11 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
   - **altocúmulos** (~220 blocos acima): campos de flocos pequenos em fileiras, que ficam mais comuns com chuva;
   - **cirros** (~480 acima): faixas finas e longas alinhadas com o vento, que continuam iluminadas em rosa e laranja depois que o sol se põe;
   - **nuvens estratosféricas (nacaradas)** (~900 acima): raras, em ondas finas sobre poucas regiões do céu, com cores de arco-íris pastel que brilham no nascer e no pôr do sol.
+- **Nuvens distantes (LOD):** depois da malha detalhada vem uma segunda malha com blocos maiores, que leva as nuvens até o horizonte. Com Distant Horizons ou Voxy ela acompanha a distância de renderização deles. A troca entre as duas é um degradê, sem borda visível.
+
+  | Nuvens distantes ligadas | Desligadas |
+  |---|---|
+  | ![](docs/screenshots/far_clouds.png) | ![](docs/screenshots/far_clouds_off.png) |
 - **Células de tempestade:** torres altas e escuras que andam com o vento. Com chuva há mais cobertura, e com trovoada há mais tempestades.
 - Funciona com os dois modos de transparência do 26.3, o OIT e o clássico, e respeita as opções vanilla "Nuvens" (Desligadas/Rápidas/Detalhadas) e "Distância das nuvens".
 - Se acontecer algum erro no renderizador, o mod volta sozinho para as nuvens vanilla em vez de travar o jogo.
@@ -43,8 +48,8 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 
 - **Sodium:** funciona sem ajustes.
 - **Iris:** sem shader pack, funciona normalmente. Com um shader pack ativo, o Nimbus se desliga sozinho e libera a memória, e as nuvens ficam por conta do pack (o Iris não sabe desenhar o pipeline próprio do Nimbus). A tela de configurações avisa quando isso acontece.
-- **Distant Horizons:** o Nimbus impede que o DH desligue a opção "Nuvens" do jogo e desliga as nuvens do próprio DH enquanto estiver ativo, sem alterar a configuração salva do DH. Se uma sessão anterior com o DH já tiver desligado a opção "Nuvens", ligue-a de novo nas opções de vídeo. Limitação conhecida: olhando de cima, o terreno distante do DH ainda aparece na frente das nuvens.
-- **Voxy:** funciona (testado com Voxy 0.2.20-beta e Sodium 0.9.2). Hoje não existe combinação de versões de Voxy e Iris que funcione junta no 26.3.
+- **Distant Horizons:** o Nimbus impede que o DH desligue a opção "Nuvens" do jogo e desliga as nuvens do próprio DH enquanto estiver ativo, sem alterar a configuração salva do DH. As nuvens distantes acompanham a distância de renderização do DH. Se uma sessão anterior com o DH já tiver desligado a opção "Nuvens", ligue-a de novo nas opções de vídeo. Limitação conhecida: olhando de cima, o terreno distante do DH ainda aparece na frente das nuvens.
+- **Voxy:** funciona (testado com Voxy 0.2.20-beta e Sodium 0.9.2), e as nuvens distantes acompanham a distância de renderização dele. Hoje não existe combinação de versões de Voxy e Iris que funcione junta no 26.3.
 
 ## Configuração
 
@@ -60,6 +65,7 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Espessura | 96 blocos | Altura de referência das nuvens (as tempestades ficam até ~2,6× mais altas) |
 | Altura | +0 | Deslocamento em relação à altura vanilla das nuvens |
 | Distância máxima | 1280 blocos | Limite de alcance (a opção vanilla de distância também vale) |
+| Nuvens distantes | 4096 blocos | Até onde vai a malha distante (0 desliga). Com Distant Horizons ou Voxy, segue a distância deles |
 | Largura e altura do bloco | 4 × 4 | Tamanho de cada bloco de nuvem |
 | Vento | 1,2 m/s, 20° | Velocidade e direção (0° = leste) |
 | Variação do vento | 75% | Quanto o vento local se desvia do principal (redemoinhos, direções diferentes) |

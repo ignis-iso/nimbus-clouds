@@ -17,7 +17,7 @@ layout(std140) uniform CloudInfo {
     vec4 SkyTint;      // rgb: hue of the sky, colours the shaded parts, w: mesh radius in blocks
     ivec4 FlowGrid;    // local wind grid: x origin (cells), y spacing (cells), z nodes per side (0 = none), w byte offset
     vec4 FlowTime;     // x: seconds since the mesh was built, yz: wind offset at the camera (for inside faces), w: how much the camera is inside a cloud (0..1)
-    vec4 LayerStyle;   // x: iridescence (nacreous clouds), y: soft shading (thin clouds lit through), w: cloud level
+    vec4 LayerStyle;   // x: iridescence (nacreous clouds), y: soft shading (thin clouds lit through), z: range of the detailed low clouds, w: 0 low clouds, 1 distant low clouds, 2 upper levels
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -104,8 +104,15 @@ void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
     vertexDistance = fog_spherical_distance(pos);
     // Keep clouds crisp most of the way out, then fade them into the sky before the mesh ends.
-    float fadeEnd = min(FogCloudsEnd, SkyTint.w);
-    vertexFade = 1.0 - smoothstep(fadeEnd * 0.6, fadeEnd, length(pos.xz));
+    // Distant and upper clouds reach past the vanilla cloud range, unless fog closes in (water, blindness).
+    float horizontal = length(pos.xz);
+    bool ownRange = LayerStyle.w > 0.5 && FogCloudsEnd >= LayerStyle.z * 0.95;
+    float fadeEnd = ownRange ? SkyTint.w : min(FogCloudsEnd, SkyTint.w);
+    vertexFade = 1.0 - smoothstep(fadeEnd * 0.6, fadeEnd, horizontal);
+    if (LayerStyle.w > 0.5 && LayerStyle.w < 1.5) {
+        // The distant mesh fades in exactly where the detailed one fades out.
+        vertexFade *= smoothstep(LayerStyle.z * 0.6, LayerStyle.z, horizontal);
+    }
 
     vec3 normal = inside ? -normals[direction] : normals[direction];
 

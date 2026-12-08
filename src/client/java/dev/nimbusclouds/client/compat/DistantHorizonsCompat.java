@@ -26,6 +26,27 @@ public final class DistantHorizonsCompat {
 		return LOADED;
 	}
 
+	/** DH's render distance in blocks, or 0 when DH is absent or not rendering. Call on the render thread. */
+	public static int renderDistanceBlocks() {
+		if (!LOADED || broken) {
+			return 0;
+		}
+
+		try {
+			IDhApiConfig configs = DhApi.Delayed.configs;
+			if (configs == null || !Boolean.TRUE.equals(configs.graphics().renderingEnabled().getValue())) {
+				return 0;
+			}
+
+			Integer chunks = configs.graphics().chunkRenderDistance().getValue();
+			return chunks == null ? 0 : chunks * 16;
+		} catch (LinkageError | RuntimeException e) {
+			broken = true;
+			LOGGER.warn("Nimbus Clouds could not read Distant Horizons' render distance", e);
+			return 0;
+		}
+	}
+
 	/** Call every client tick. DH's config API only exists once DH has initialised. */
 	public static void update(boolean nimbusActive) {
 		if (!LOADED || broken || Boolean.valueOf(nimbusActive).equals(hidingDhClouds)) {

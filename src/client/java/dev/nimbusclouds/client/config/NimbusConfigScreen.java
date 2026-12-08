@@ -1,6 +1,8 @@
 package dev.nimbusclouds.client.config;
 
+import dev.nimbusclouds.client.compat.DistantHorizonsCompat;
 import dev.nimbusclouds.client.compat.IrisCompat;
+import dev.nimbusclouds.client.compat.VoxyCompat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.DoubleConsumer;
@@ -40,6 +42,7 @@ public final class NimbusConfigScreen extends Screen {
 		this.add(slider("thickness", 16, 160, c.thickness, v -> c.thickness = (int) Math.round(v), NimbusConfigScreen::blocks));
 		this.add(slider("heightOffset", -128, 256, c.heightOffset, v -> c.heightOffset = (int) Math.round(v), NimbusConfigScreen::signedBlocks));
 		this.add(slider("maxDistance", 256, 4096, c.maxDistance, v -> c.maxDistance = (int) (Math.round(v / 64.0) * 64), NimbusConfigScreen::blocks));
+		this.add(slider("farDistance", 0, 16384, c.farDistance, v -> c.farDistance = v < 1024 ? 0 : (int) (Math.round(v / 512.0) * 512), NimbusConfigScreen::farDistance));
 		this.add(slider("cellWidth", 2, 16, c.cellWidth, v -> c.cellWidth = (int) Math.round(v), NimbusConfigScreen::blocks));
 		this.add(slider("cellHeight", 2, 8, c.cellHeight, v -> c.cellHeight = (int) Math.round(v), NimbusConfigScreen::blocks));
 		this.add(slider("windSpeed", 0.0, 10.0, c.windSpeed, v -> c.windSpeed = Math.round(v * 10.0) / 10.0, v -> Component.literal(String.format("%.1f m/s", v))));
@@ -111,6 +114,18 @@ public final class NimbusConfigScreen extends Screen {
 
 	private static Component blocks(double v) {
 		return Component.translatable("nimbusclouds.config.blocks", Math.round(v));
+	}
+
+	private static Component farDistance(double v) {
+		if (v < 1024) {
+			return Component.translatable("nimbusclouds.config.farDistance.off");
+		}
+
+		if (DistantHorizonsCompat.renderDistanceBlocks() > 0 || VoxyCompat.renderDistanceBlocks() > 0) {
+			return Component.translatable("nimbusclouds.config.farDistance.auto");
+		}
+
+		return blocks(Math.round(v / 512.0) * 512);
 	}
 
 	private static Component signedBlocks(double v) {

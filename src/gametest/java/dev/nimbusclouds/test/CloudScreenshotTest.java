@@ -29,6 +29,11 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			shot(context, world, "time set 12600", "tp @a 0 340 0 90 -25", "4c_upper_twilight");
 			shot(context, world, "time set 18000", "tp @a 0 170 0 -60 -20", "5_night");
 			shot(context, world, "time set 6000", "tp @a 0 230 0 -60 0", "6_level");
+			// Distant clouds: the coarse mesh carries the deck to the horizon; without it the sky ends at the cloud range.
+			shot(context, world, "time set 6000", "tp @a 0 420 0 -60 6", "6d_far");
+			setInt(context, "farDistance", 0);
+			shot(context, world, "time set 6000", "tp @a 0 420 0 -60 6", "6e_far_off");
+			setInt(context, "farDistance", 4096);
 			// Same spot seen from straight above, 30 s apart: columns drift with their local wind.
 			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "6b_top_t0");
 			context.waitTicks(500);
@@ -148,6 +153,19 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				Class<?> c = Class.forName("dev.nimbusclouds.client.config.NimbusConfig");
 				Object config = c.getMethod("get").invoke(null);
 				c.getField(field).setBoolean(config, value);
+				c.getMethod("save").invoke(null);
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+		});
+	}
+
+	private static void setInt(ClientGameTestContext context, String field, int value) {
+		context.runOnClient(mc -> {
+			try {
+				Class<?> c = Class.forName("dev.nimbusclouds.client.config.NimbusConfig");
+				Object config = c.getMethod("get").invoke(null);
+				c.getField(field).setInt(config, value);
 				c.getMethod("save").invoke(null);
 			} catch (ReflectiveOperationException e) {
 				throw new RuntimeException(e);

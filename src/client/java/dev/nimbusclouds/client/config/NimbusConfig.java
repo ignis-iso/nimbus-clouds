@@ -65,6 +65,11 @@ public final class NimbusConfig {
 	public boolean stratosphericClouds = true;
 	/** Cap on cloud view distance, in blocks. The vanilla "Cloud Distance" option also applies. */
 	public int maxDistance = 1280;
+	/**
+	 * Distant clouds: a coarser mesh beyond the detailed one, out to this many blocks (0 = off).
+	 * With Distant Horizons or Voxy, their render distance is used instead.
+	 */
+	public int farDistance = 4096;
 	/** Opacity multiplier for clouds, 0.2..1. */
 	public double opacity = 1.0;
 
@@ -135,6 +140,7 @@ public final class NimbusConfig {
 		this.midClouds = Double.isNaN(this.midClouds) ? 0.3 : clamp(this.midClouds, 0.0, 1.0);
 		this.highClouds = Double.isNaN(this.highClouds) ? 0.4 : clamp(this.highClouds, 0.0, 1.0);
 		this.maxDistance = clamp(this.maxDistance, 256, 4096);
+		this.farDistance = this.farDistance <= 0 ? 0 : clamp(this.farDistance, 1024, 16384);
 		this.opacity = clamp(this.opacity, 0.2, 1.0);
 		if (Double.isNaN(this.coverage)) this.coverage = 0.5;
 		if (Double.isNaN(this.windSpeed)) this.windSpeed = 1.2;

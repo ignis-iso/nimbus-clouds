@@ -59,8 +59,8 @@ public final class CloudMesher {
 	 * @param byteLength bytes of {@code faces} to upload
 	 */
 	public record Mesh(
-		CloudShape shape, int centerX, int centerZ, int radius, byte[] faces, int faceCount, FlowGrid flow, int flowOffset, int byteLength,
-		TerrainContext terrain
+		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, byte[] faces, int faceCount, FlowGrid flow, int flowOffset,
+		int byteLength, TerrainContext terrain
 	) {
 	}
 
@@ -128,7 +128,19 @@ public final class CloudMesher {
 	 * @param terrain terrain snapshot to fit the clouds around, or null
 	 */
 	public static Mesh build(CloudShape shape, int centerX, int centerZ, int radius, TerrainContext terrain) {
+		return build(shape, centerX, centerZ, radius, 0, terrain);
+	}
+
+	/**
+	 * @param innerRadius columns closer than this (in cells) are left out: a distant, coarse mesh
+	 *                    leaves a hole where the detailed one is
+	 */
+	public static Mesh build(CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, TerrainContext terrain) {
 		final int r = Math.max(1, Math.min(MAX_RADIUS, radius));
+		final int inner = Math.max(0, Math.min(r - 1, innerRadius));
+		// Columns just inside the hole are still sampled: the faces at its edge need their neighbours.
+		final int skip2 = inner > 1 ? (inner - 1) * (inner - 1) : 0;
+		final int inner2 = inner * inner;
 		CloudField field = new CloudField(shape);
 		FlowGrid flow = shape.hasWind()
 			? FlowGrid.build(new WindField(shape.seed(), shape.windVariation(), shape.convergence()), shape, centerX, centerZ, r)
@@ -138,7 +150,8 @@ public final class CloudMesher {
 		POOL.submit(() -> IntStream.rangeClosed(-r - 1, r + 1).parallel().forEach(dz -> {
 			double[] scratch = new double[CloudField.SCRATCH];
 			for (int dx = -r - 1; dx <= r + 1; dx++) {
-				if (dx * dx + dz * dz <= r2) {
+				int d2 = dx * dx + dz * dz;
+				if (d2 <= r2 && d2 >= skip2) {
 					int i = grid.index(dx, dz);
 					grid.masks[i] = field.column(centerX + dx, centerZ + dz, grid.storms, i, flow, centerX, centerZ, terrain, scratch);
 				}
@@ -160,6 +173,12 @@ public final class CloudMesher {
 			int end = Math.min(ring.length, (c + 1) * CHUNK);
 			for (int k = c * CHUNK; k < end; k++) {
 				int packed = ring[k];
+				int dx = (short) (packed & 0xFFFF);
+				int dz = packed >> 16;
+				if (dx * dx + dz * dz < inner2) {
+					continue;
+				}
+
 				emitColumn(grid, out, (short) (packed & 0xFFFF), packed >> 16, light);
 			}
 
@@ -184,7 +203,7 @@ public final class CloudMesher {
 			flow.writeBytes(faces, flowOffset);
 		}
 
-		return new Mesh(shape, centerX, centerZ, r, faces, total, flow, flowOffset, byteLength, terrain);
+		return new Mesh(shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain);
 	}
 
 	private static void emitColumn(Grid grid, FaceWriter out, int dx, int dz, float[] light) {
