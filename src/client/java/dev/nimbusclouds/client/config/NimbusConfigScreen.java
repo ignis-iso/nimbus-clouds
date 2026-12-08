@@ -25,6 +25,9 @@ public final class NimbusConfigScreen extends Screen {
 	private final @Nullable Screen parent;
 	private final List<AbstractWidget> options = new ArrayList<>();
 	private int top = TOP;
+	private int rowHeight = ROW_HEIGHT;
+	private int limit;
+	private int scroll;
 
 	public NimbusConfigScreen(@Nullable Screen parent) {
 		super(Component.translatable("nimbusclouds.config.title"));
@@ -41,6 +44,7 @@ public final class NimbusConfigScreen extends Screen {
 		this.add(slider("coverage", 0.0, 1.0, c.coverage, v -> c.coverage = v, NimbusConfigScreen::percent));
 		this.add(slider("thickness", 16, 160, c.thickness, v -> c.thickness = (int) Math.round(v), NimbusConfigScreen::blocks));
 		this.add(slider("heightOffset", -128, 256, c.heightOffset, v -> c.heightOffset = (int) Math.round(v), NimbusConfigScreen::signedBlocks));
+		this.add(slider("minHeight", 0, 448, c.minHeight, v -> c.minHeight = v < 16 ? 0 : (int) (Math.round(v / 8.0) * 8), NimbusConfigScreen::minHeight));
 		this.add(slider("maxDistance", 256, 4096, c.maxDistance, v -> c.maxDistance = (int) (Math.round(v / 64.0) * 64), NimbusConfigScreen::blocks));
 		this.add(slider("farDistance", 0, 16384, c.farDistance, v -> c.farDistance = v < 1024 ? 0 : (int) (Math.round(v / 512.0) * 512), NimbusConfigScreen::farDistance));
 		this.add(slider("cellWidth", 2, 16, c.cellWidth, v -> c.cellWidth = (int) Math.round(v), NimbusConfigScreen::blocks));
@@ -78,8 +82,12 @@ public final class NimbusConfigScreen extends Screen {
 		this.addRenderableWidget(widget);
 	}
 
-	/** Two columns; rows tighten (down to slightly shorter widgets) when the window is small. */
+	/**
+	 * Two columns; rows tighten (down to slightly shorter widgets) when the window is small, and when
+	 * even that does not fit, the list scrolls with the mouse wheel and rows outside it are hidden.
+	 */
 	private void layoutOptions(int limit) {
+		this.limit = limit;
 		int rows = (this.options.size() + 1) / 2;
 		int rowHeight = ROW_HEIGHT;
 		this.top = TOP;
@@ -88,14 +96,27 @@ public final class NimbusConfigScreen extends Screen {
 			rowHeight = Math.max(18, Math.min(ROW_HEIGHT, (limit - this.top) / rows));
 		}
 
+		this.rowHeight = rowHeight;
+		int maxScroll = Math.max(0, this.top + rows * rowHeight - 2 - limit);
+		this.scroll = Math.max(0, Math.min(maxScroll, this.scroll));
 		int widgetHeight = Math.min(20, rowHeight - 2);
 		for (int i = 0; i < this.options.size(); i++) {
 			AbstractWidget widget = this.options.get(i);
+			int y = this.top + i / 2 * rowHeight - this.scroll;
 			widget.setX(this.width / 2 - COLUMN_WIDTH - 5 + i % 2 * (COLUMN_WIDTH + 10));
-			widget.setY(this.top + i / 2 * rowHeight);
+			widget.setY(y);
 			widget.setWidth(COLUMN_WIDTH);
 			widget.setHeight(widgetHeight);
+			widget.visible = y >= this.top && y + widgetHeight <= limit;
 		}
+	}
+
+	@Override
+	public boolean mouseScrolled(final double x, final double y, final double scrollX, final double scrollY) {
+		int before = this.scroll;
+		this.scroll -= (int) Math.round(scrollY * this.rowHeight);
+		this.layoutOptions(this.limit);
+		return this.scroll != before || super.mouseScrolled(x, y, scrollX, scrollY);
 	}
 
 	private static Component label(String key) {
@@ -131,6 +152,14 @@ public final class NimbusConfigScreen extends Screen {
 		}
 
 		return blocks(Math.round(v / 512.0) * 512);
+	}
+
+	private static Component minHeight(double v) {
+		if (v < 16) {
+			return Component.translatable("nimbusclouds.config.minHeight.off");
+		}
+
+		return Component.translatable("nimbusclouds.config.minHeight.y", Math.round(v / 8.0) * 8);
 	}
 
 	private static Component signedBlocks(double v) {
