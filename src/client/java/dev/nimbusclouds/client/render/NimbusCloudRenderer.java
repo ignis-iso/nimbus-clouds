@@ -142,6 +142,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private float skySlope;
 	/** Radius of the level disc around the camera, in blocks. */
 	private float skyFlat;
+	/** How far below eye level the far edge of the clouds is, blocks down per block out (0 from below them). */
+	private volatile float skyDip;
 	/** The shaders' TerrainCut vector for this frame. */
 	private float[] terrainUniform = new float[4];
 	private long lastPrepareNanos = System.nanoTime();
@@ -156,6 +158,14 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	public static boolean enabled() {
 		NimbusConfig config = NimbusConfig.get();
 		return config.enabled && !INSTANCE.failed && (config.shaderPackClouds || !IrisCompat.shaderPackInUse());
+	}
+
+	/**
+	 * How far the sky's horizon should sink below eye level to meet the far edge of the clouds, as
+	 * blocks down per block out; 0 when Nimbus is off or the camera is below the clouds.
+	 */
+	public static float skyDip() {
+		return enabled() ? INSTANCE.skyDip : 0.0F;
 	}
 
 	/** How far the clouds reach from the camera, in blocks; 0 when Nimbus is off. */
@@ -292,6 +302,9 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		double sink = Math.max(0.0, cloudBottom - level.getSeaLevel()) + HORIZON_SINK;
 		this.skyFlat = (float) (SKY_FLAT * horizon);
 		this.skySlope = (float) Math.min(MAX_SKY_SLOPE, sink / Math.max(1.0, ramp(horizon - this.skyFlat, this.skyFlat * SKY_KNEE)));
+		// Seen from above, the middle of the deck at the horizon distance is where the sky should meet the clouds.
+		double edge = cloudBottom + 0.5 * config.thickness - this.skyDrop(horizon);
+		this.skyDip = (float) Math.max(0.0, Math.min(0.35, (cameraPos.y - edge) / horizon));
 
 		long seed = ((BiomeManagerAccessor) level.getBiomeManager()).nimbusclouds$getBiomeZoomSeed();
 		seed ^= level.dimension().identifier().hashCode() * 0x9E3779B97F4A7C15L;
@@ -1297,5 +1310,6 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		this.terrainCut.close();
+		SkyHorizon.close();
 	}
 }
