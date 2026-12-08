@@ -82,6 +82,18 @@ public final class CloudField {
 			compression = Math.max(-0.35, Math.min(0.35, scratch[4] - 1.0));
 		}
 
+		if (s.kind() != CloudKind.CUMULUS) {
+			if (stormOut != null) {
+				stormOut[index] = 0;
+			}
+
+			return switch (s.kind()) {
+				case ALTOCUMULUS -> this.altocumulus(bx, bz, t, compression);
+				case CIRRUS -> this.cirrus(bx, bz, t);
+				default -> this.stratospheric(bx, bz, t);
+			};
+		}
+
 		// Terrain is fixed in the world while the clouds drift: look it up where this column is right now.
 		double ground = TerrainGrid.UNKNOWN;
 		double hills = TerrainGrid.UNKNOWN;
@@ -185,6 +197,65 @@ public final class CloudField {
 		}
 
 		return mask;
+	}
+
+	/**
+	 * Mid-level sheet: patches of small rounded puffs in rows ("mackerel sky"). With more coverage
+	 * (rain) the puffs fill in and the patches join into a grey altostratus sheet.
+	 */
+	private long altocumulus(double bx, double bz, double t, double compression) {
+		CloudShape s = this.shape;
+		double patch = this.coverageNoise.fbm2(bx / 1400.0, bz / 1400.0, t * 0.5, 3);
+		// Patchy sheets: at 30% coverage roughly half the sky holds a field of puffs.
+		double sheet = (patch * 1.4 + s.coverage() - 0.3) * 2.5 + compression * s.convergence();
+		if (sheet <= 0.0) {
+			return 0L;
+		}
+
+		// Puffs a couple of voxels wide, lined up in loose rows across the wind.
+		double along = bx * Math.cos(s.windAngle()) + bz * Math.sin(s.windAngle());
+		double across = -bx * Math.sin(s.windAngle()) + bz * Math.cos(s.windAngle());
+		double puff = this.detailNoise.noise3(along / 26.0, t * 3.0, across / 40.0) + 0.35 * Math.sin(along / 21.0 + across / 300.0);
+		double strength = puff * 0.9 + Math.min(1.0, sheet) * 1.1 + s.coverage() * 0.3 - 0.6;
+		long mask = 0L;
+		for (int y = 0; y < s.layers(); y++) {
+			if (strength > 0.25 + 0.35 * y + 0.2 * Math.abs(y - 1)) {
+				mask |= 1L << y;
+			}
+		}
+
+		return mask;
+	}
+
+	/** High cirrus: long thin streaks lined up with the wind, with hooked ends. */
+	private long cirrus(double bx, double bz, double t) {
+		CloudShape s = this.shape;
+		double along = bx * Math.cos(s.windAngle()) + bz * Math.sin(s.windAngle());
+		double across = -bx * Math.sin(s.windAngle()) + bz * Math.cos(s.windAngle());
+		double region = this.stormNoise.fbm2(bx / 2600.0, bz / 2600.0, t * 0.3, 2);
+		double streak = this.coverageNoise.fbm2(along / 760.0, across / 48.0, t, 3);
+		double hook = this.detailNoise.noise2(along / 140.0, across / 30.0) * 0.25;
+		double value = 0.5 + streak * 0.95 + hook + region * 0.45;
+		return value > 1.0 - s.coverage() * 0.75 ? 1L : 0L;
+	}
+
+	/**
+	 * Polar stratospheric (nacreous) clouds: rare, very high, thin wavy bands across the wind,
+	 * standing over a few regions of the sky. Their colours are added in the shader.
+	 */
+	private long stratospheric(double bx, double bz, double t) {
+		CloudShape s = this.shape;
+		double region = this.stormNoise.fbm2(bx / 5200.0 + 17.0, bz / 5200.0 - 5.0, t * 0.15, 2);
+		double presence = (region - 0.2) * 3.0 * s.coverage();
+		if (presence <= 0.0) {
+			return 0L;
+		}
+
+		double along = bx * Math.cos(s.windAngle()) + bz * Math.sin(s.windAngle());
+		double bend = 2.5 * this.coverageNoise.noise2(bx / 700.0, bz / 700.0);
+		double wave = Math.sin(along / 150.0 + bend);
+		double grain = this.detailNoise.noise2(bx / 90.0, bz / 90.0) * 0.35;
+		return Math.min(1.0, presence) * 0.9 + wave * 0.45 + grain - 0.55 > 0.0 ? 1L : 0L;
 	}
 
 	/** Lifts the cloud deck over hills and cuts away anything still too close to the ground. */

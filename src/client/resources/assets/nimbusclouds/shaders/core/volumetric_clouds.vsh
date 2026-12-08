@@ -17,6 +17,7 @@ layout(std140) uniform CloudInfo {
     vec4 SkyTint;      // rgb: hue of the sky, colours the shaded parts, w: mesh radius in blocks
     ivec4 FlowGrid;    // local wind grid: x origin (cells), y spacing (cells), z nodes per side (0 = none), w byte offset
     vec4 FlowTime;     // x: seconds since the mesh was built, yz: wind offset at the camera (for inside faces), w: how much the camera is inside a cloud (0..1)
+    vec4 LayerStyle;   // x: iridescence (nacreous clouds), y: soft shading (thin clouds lit through), w: cloud level
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -93,7 +94,8 @@ void main() {
     float storm = float((dirAndStorm >> 3) & 3) / 3.0;
     float ao = float(occlusion & 15) / 8.0;
     float skyOcclusion = float((occlusion >> 4) & 15) / 15.0;
-    float sunVisible = float(sunByte & 15) / 15.0;
+    // Thin high clouds let the light through: their self-shadowing is mostly washed out.
+    float sunVisible = mix(float(sunByte & 15) / 15.0, 1.0, LayerStyle.y);
 
     vec3 faceCorner = corner(direction * 4 + (inside ? 3 - quadVertex : quadVertex));
     vec3 pos = (faceCorner + vec3(cellX, cellY, cellZ)) * CellSize.xyz + CloudOffset.xyz;
@@ -110,6 +112,7 @@ void main() {
     // Shaded parts take the colour of the sky; hollows and the depths of big towers are deeper.
     float ambientLight = skyView[direction] * (1.0 - 0.30 * ao) * (1.0 - 0.28 * skyOcclusion);
     vec3 shadow = mix(vec3(1.0), SkyTint.rgb, 0.85) * mix(0.70, 0.97, ambientLight);
+    shadow = mix(shadow, mix(vec3(0.94), SkyTint.rgb, 0.35), LayerStyle.y * 0.6);
 
     // Direct light: wrapped so faces beside the light still catch some, blocked by cloud in the way.
     float facing = clamp(dot(normal, LightDir.xyz) * 0.65 + 0.35, 0.0, 1.0);
@@ -118,7 +121,9 @@ void main() {
     vec3 color = mix(shadow, lightColor, direct);
 
     // At sunrise and sunset the whole cloud picks up some of the glow.
-    color = mix(color, color * mix(vec3(1.0), SunsetColor.rgb * 1.2, 0.35), SunsetColor.w);
+    // High thin clouds still catch the sun after it has set below: they glow much more.
+    float glow = 0.35 + 0.45 * LayerStyle.y;
+    color = mix(color, color * mix(vec3(1.0), SunsetColor.rgb * 1.2, glow), SunsetColor.w);
 
     // A touch of per-voxel variation, like the uneven surface of a real cloud.
     color *= 0.98 + 0.04 * hash(ivec3(cellX, cellY, cellZ) * 7 + ivec3(direction));
@@ -126,8 +131,19 @@ void main() {
     color *= mix(vec3(1.0), vec3(0.40, 0.42, 0.48), storm);
 
     float alpha = clamp(CloudColor.a * 1.3, 0.0, 1.0) * CloudOffset.w;
+
+    // Nacreous clouds: pastel rainbow bands, faint by day, glowing around sunrise and sunset.
+    if (LayerStyle.x > 0.0) {
+        float twilight = clamp(SunsetColor.w * 1.6, 0.0, 1.0);
+        float hue = fract(length(pos.xz) / 1400.0 + float(cellX) * 0.004 + float(cellZ) * 0.003);
+        vec3 rainbow = 0.62 + 0.38 * cos(6.28318 * (hue + vec3(0.0, 0.33, 0.67)));
+        color = mix(color, rainbow * mix(0.95, 1.25, twilight), LayerStyle.x * (0.35 + 0.5 * twilight));
+        alpha *= mix(1.0, 0.55 + 0.9 * twilight, LayerStyle.x);
+    }
     // Inside a cloud the nearby voxels become thin mist, so the player can still see where they go.
     float near = mix(0.12, 1.0, smoothstep(6.0, 48.0, length(pos)));
     alpha *= mix(1.0, near, FlowTime.w);
-    vertexColor = vec4(clamp(color * CloudColor.rgb, 0.0, 1.0), alpha);
+    // Vanilla's cloud colour darkens at dusk; the upper levels are still in sunlight then.
+    vec3 dayLight = mix(CloudColor.rgb, max(CloudColor.rgb, vec3(0.9)), LayerStyle.y * clamp(SunsetColor.w * 1.5, 0.0, 1.0));
+    vertexColor = vec4(clamp(color * dayLight, 0.0, 1.0), alpha);
 }

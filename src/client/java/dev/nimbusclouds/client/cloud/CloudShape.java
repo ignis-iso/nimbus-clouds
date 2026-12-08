@@ -18,10 +18,12 @@ package dev.nimbusclouds.client.cloud;
  * @param windTime       world time in seconds (quantised) at which the wind field is sampled
  * @param windVariation  0..1, how much the local wind deviates from the mean wind (swirls)
  * @param convergence    0..1, how strongly converging air piles clouds up and merges them
+ * @param kind           which cloud level this is
+ * @param windAngle      mean wind direction in radians (cirrus streaks line up with it)
  */
 public record CloudShape(
 	long seed, int cellWidth, int cellHeight, int layers, double coverage, double thickness, double stormThreshold, double time,
-	float lightX, float lightY, float lightZ, double windTime, double windVariation, double convergence
+	float lightX, float lightY, float lightZ, double windTime, double windVariation, double convergence, CloudKind kind, double windAngle
 ) {
 	public boolean hasWind() {
 		return this.windVariation > 0.0 || this.convergence > 0.0;

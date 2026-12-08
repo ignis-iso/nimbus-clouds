@@ -57,6 +57,12 @@ public final class NimbusConfig {
 	public double stormFrequency = 0.35;
 	/** Clouds climb over hills, form caps over them and part around peaks taller than they can climb. */
 	public boolean terrainInteraction = true;
+	/** Coverage of the mid-level altocumulus layer, 0..1 (0 hides it). Rain turns it into a grey sheet. */
+	public double midClouds = 0.3;
+	/** Coverage of the high cirrus layer, 0..1 (0 hides it). */
+	public double highClouds = 0.4;
+	/** Rare, very high nacreous clouds that shine in rainbow colours at sunrise and sunset. */
+	public boolean stratosphericClouds = true;
 	/** Cap on cloud view distance, in blocks. The vanilla "Cloud Distance" option also applies. */
 	public int maxDistance = 1280;
 	/** Opacity multiplier for clouds, 0.2..1. */
@@ -126,6 +132,8 @@ public final class NimbusConfig {
 			this.configVersion = 2;
 		}
 		this.stormFrequency = clamp(this.stormFrequency, 0.0, 1.0);
+		this.midClouds = Double.isNaN(this.midClouds) ? 0.3 : clamp(this.midClouds, 0.0, 1.0);
+		this.highClouds = Double.isNaN(this.highClouds) ? 0.4 : clamp(this.highClouds, 0.0, 1.0);
 		this.maxDistance = clamp(this.maxDistance, 256, 4096);
 		this.opacity = clamp(this.opacity, 0.2, 1.0);
 		if (Double.isNaN(this.coverage)) this.coverage = 0.5;

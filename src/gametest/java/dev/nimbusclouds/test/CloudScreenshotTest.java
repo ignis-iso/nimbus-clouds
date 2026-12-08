@@ -25,6 +25,8 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			shot(context, world, "time set 6000", "tp @a 0 300 0 -60 20", "2_noon_above");
 			shot(context, world, "time set 12000", "tp @a 0 170 0 90 -18", "3_sunset_below");
 			shot(context, world, "time set 12000", "tp @a 0 330 0 90 12", "4_sunset_above");
+			shot(context, world, "time set 6000", "tp @a 0 340 0 -60 -40", "4b_upper_noon");
+			shot(context, world, "time set 12600", "tp @a 0 340 0 90 -25", "4c_upper_twilight");
 			shot(context, world, "time set 18000", "tp @a 0 170 0 -60 -20", "5_night");
 			shot(context, world, "time set 6000", "tp @a 0 230 0 -60 0", "6_level");
 			// Same spot seen from straight above, 30 s apart: columns drift with their local wind.

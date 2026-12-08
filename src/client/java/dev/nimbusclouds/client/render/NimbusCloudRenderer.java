@@ -10,6 +10,7 @@ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import dev.nimbusclouds.client.cloud.CloudKind;
 import dev.nimbusclouds.client.cloud.CloudMesher;
 import dev.nimbusclouds.client.cloud.CloudShape;
 import dev.nimbusclouds.client.cloud.FlowGrid;
@@ -19,6 +20,9 @@ import dev.nimbusclouds.client.mixin.BiomeManagerAccessor;
 import dev.nimbusclouds.client.terrain.TerrainContext;
 import dev.nimbusclouds.client.terrain.TerrainGrid;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,16 +47,17 @@ import org.slf4j.Logger;
 /**
  * Draws the volumetric clouds in place of vanilla's {@code CloudRenderer}.
  *
- * <p>The mesh is built on a background thread around the camera, in "cloud space" (world
- * space minus the wind drift). Every frame only a small uniform buffer is written with the
- * camera offset, so clouds glide smoothly; the mesh is rebuilt when the camera drifts far
- * from its centre, when the weather or settings change, or when cloud shapes evolve.
+ * <p>Each {@link CloudKind} is a {@link Layer}: its own mesh, built on a background thread around
+ * the camera in "cloud space" (world space minus that level's wind drift), at its own height.
+ * Every frame only small uniform buffers are written with the camera offset, so clouds glide
+ * smoothly; a mesh is rebuilt when the camera drifts far from its centre, when the weather or
+ * settings change, or when cloud shapes evolve.
  */
 public final class NimbusCloudRenderer implements AutoCloseable {
 	public static final NimbusCloudRenderer INSTANCE = new NimbusCloudRenderer();
 
 	private static final Logger LOGGER = LogUtils.getLogger();
-	private static final int UBO_SIZE = 8 * 16;
+	private static final int UBO_SIZE = 9 * 16;
 	private static final int USAGE_UBO = 2 | 128;
 	private static final int USAGE_TEXEL = 2 | 256;
 	private static final double REBUILD_DRIFT_BLOCKS = 48.0;
@@ -62,27 +67,21 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** Newly loaded terrain eases its effect in over this long, so clouds never pop. */
 	private static final long TERRAIN_FADE_IN_MILLIS = 20_000L;
 	private static final int INSIDE_BYTES = 6 * 27 * CloudMesher.BYTES_PER_FACE;
+	private static final float INSIDE_FADE_SECONDS = 0.5F;
+	private static final long IDLE_RELEASE_NANOS = 5_000_000_000L;
 
-	private @Nullable MappableRingBuffer ubo;
-	private @Nullable MappableRingBuffer meshBuffer;
-	private @Nullable MappableRingBuffer insideBuffer;
 	private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
 		Thread thread = new Thread(runnable, "Nimbus Clouds mesher");
 		thread.setDaemon(true);
 		thread.setPriority(Thread.NORM_PRIORITY - 1);
 		return thread;
 	});
-
-	private CloudMesher.@Nullable Mesh mesh;
-	private @Nullable CompletableFuture<CloudMesher.Mesh> pending;
-	private int meshFaces;
-	private int insideFaces;
-	private CloudMesher.@Nullable Mesh insideMesh;
-	private int insideX = Integer.MIN_VALUE;
-	private int insideY = Integer.MIN_VALUE;
-	private int insideZ = Integer.MIN_VALUE;
-	private int builtRevision = -1;
+	private final Layer[] layers = Arrays.stream(CloudKind.values()).map(Layer::new).toArray(Layer[]::new);
+	/** Layers sorted farthest first, so translucent levels blend in the right order. */
+	private final Layer[] drawOrder = this.layers.clone();
 	private boolean failed;
+	private String lastPrepareInfo = "never";
+	private long lastPrepareNanos = System.nanoTime();
 
 	private NimbusCloudRenderer() {
 	}
@@ -93,7 +92,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	}
 
 	/**
-	 * {@link #enabled()}, for the render thread: when Nimbus steps aside, its mesh and buffers
+	 * {@link #enabled()}, for the render thread: when Nimbus steps aside, its meshes and buffers
 	 * (several MB) are freed instead of kept around.
 	 */
 	public static boolean active() {
@@ -106,13 +105,19 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	}
 
 	private boolean holdsResources() {
-		return this.ubo != null || this.meshBuffer != null || this.insideBuffer != null || this.mesh != null || this.pending != null;
+		for (Layer layer : this.layers) {
+			if (layer.holdsResources()) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private void release() {
-		this.pending = null;
-		this.builtRevision = -1;
-		this.close();
+		for (Layer layer : this.layers) {
+			layer.release();
+		}
 	}
 
 	public void prepare(
@@ -125,8 +130,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			// Never take the game down because of clouds: fall back to vanilla for the session.
 			LOGGER.error("Nimbus Clouds failed, falling back to vanilla clouds", e);
 			this.failed = true;
-			this.meshFaces = 0;
-			this.insideFaces = 0;
+			for (Layer layer : this.layers) {
+				layer.meshFaces = 0;
+				layer.insideFaces = 0;
+			}
 		}
 	}
 
@@ -136,8 +143,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		Minecraft minecraft = Minecraft.getInstance();
 		ClientLevel level = minecraft.level;
 		if (level == null) {
-			this.meshFaces = 0;
-			this.insideFaces = 0;
+			for (Layer layer : this.layers) {
+				layer.meshFaces = 0;
+				layer.insideFaces = 0;
+			}
+
 			return;
 		}
 
@@ -145,120 +155,77 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		float rain = level.getRainLevel(partialTicks);
 		float thunder = level.getThunderLevel(partialTicks);
 		double seconds = (gameTime + (double) partialTicks) / 20.0;
-
-		double windAngle = Math.toRadians(config.windDirection);
-		double cloudSpaceX = cameraPos.x - Math.cos(windAngle) * config.windSpeed * seconds;
-		double cloudSpaceZ = cameraPos.z - Math.sin(windAngle) * config.windSpeed * seconds;
 		double cloudBottom = bottomY + config.heightOffset;
-
 		LightState light = computeLight(minecraft, config, partialTicks, rain);
-		CloudShape shape = this.desiredShape(level, config, rain, thunder, seconds, light);
 		int radiusBlocks = Math.min(range * 16, config.maxDistance);
 		if (cloudStatus == CloudStatus.FAST) {
 			radiusBlocks /= 2;
 		}
 
-		int radius = Math.min(CloudMesher.MAX_RADIUS, Math.max(4, (int) Math.ceil((double) radiusBlocks / shape.cellWidth())));
-		int camCellX = (int) Math.floor(cloudSpaceX / shape.cellWidth());
-		int camCellZ = (int) Math.floor(cloudSpaceZ / shape.cellWidth());
-
-		if (this.pending != null && this.pending.isDone()) {
-			CompletableFuture<CloudMesher.Mesh> done = this.pending;
-			this.pending = null;
-			this.upload(done.join());
-		}
-
-		CloudMesher.Mesh current = this.mesh;
-		boolean stale = current == null
-			|| this.builtRevision != NimbusConfig.revision()
-			|| !current.shape().equals(shape)
-			|| current.radius() != radius
-			|| Math.abs(camCellX - current.centerX()) * shape.cellWidth() > REBUILD_DRIFT_BLOCKS
-			|| Math.abs(camCellZ - current.centerZ()) * shape.cellWidth() > REBUILD_DRIFT_BLOCKS;
-		if (stale && this.pending == null) {
-			int revision = NimbusConfig.revision();
-			// Heights are copied here, on the render thread; the heavy terrain work happens on the worker.
-			TerrainGrid terrainGrid = config.terrainInteraction
-				? TerrainHeightCache.INSTANCE.snapshot(cameraPos.x, cameraPos.z, radius * (double) shape.cellWidth() + TerrainContext.PART_WIDTH, TERRAIN_FADE_IN_MILLIS)
-				: TerrainGrid.EMPTY;
-			// Where cloud space sat over the world when this mesh's wind step began.
-			double windOffsetX = Math.cos(windAngle) * config.windSpeed * shape.windTime();
-			double windOffsetZ = Math.sin(windAngle) * config.windSpeed * shape.windTime();
-			this.pending = CompletableFuture.supplyAsync(() -> {
-				long start = System.nanoTime();
-				TerrainContext terrain = terrainGrid.isEmpty()
-					? null
-					: TerrainContext.create(terrainGrid, windOffsetX, windOffsetZ, cloudBottom, shape.thickness());
-				CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius, terrain);
-				this.lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
-				return built;
-			}, this.worker);
-			this.pendingRevision = revision;
-		}
-
-		if (current == null) {
-			this.meshFaces = 0;
-			this.insideFaces = 0;
-			return;
-		}
-
-		// Everything below uses the uploaded mesh's own cell size, which may lag behind the settings.
-		CloudShape meshShape = current.shape();
-		int cellWidth = meshShape.cellWidth();
-		int cellHeight = meshShape.cellHeight();
-
-		// Local wind keeps moving each column in the shader until the next rebuild. Clouds near the
-		// camera have moved by the wind at the camera, so look for the camera's cell in the unmoved mesh.
-		float sinceBuild = (float) Math.max(0.0, seconds - meshShape.windTime());
-		float flowX = 0.0F;
-		float flowZ = 0.0F;
-		if (current.flow() != null) {
-			double[] sample = new double[5];
-			current.flow().sample(cloudSpaceX / cellWidth - current.centerX(), cloudSpaceZ / cellWidth - current.centerZ(), sample);
-			flowX = (float) (sample[2] * sinceBuild);
-			flowZ = (float) (sample[3] * sinceBuild);
-		}
-
-		this.updateInsideFaces(
-			current,
-			(int) Math.floor((cloudSpaceX - flowX) / cellWidth) - current.centerX(),
-			(int) Math.floor((cameraPos.y - cloudBottom) / cellHeight),
-			(int) Math.floor((cloudSpaceZ - flowZ) / cellWidth) - current.centerZ()
-		);
-
-		// Inside a cloud, nearby voxels turn see-through over about half a second, so the player is never blind.
-		long now = System.nanoTime();
-		float step = Math.min(1.0F, (now - this.lastInsideNanos) / 1.0E9F / INSIDE_FADE_SECONDS);
-		this.lastInsideNanos = now;
-		this.insideAmount += ((this.cameraInsideCloud ? 1.0F : 0.0F) - this.insideAmount) * step;
-
-		int quads = Math.max(this.meshFaces, this.insideFaces);
-		if (quads == 0) {
-			return;
-		}
-
-		this.lastPrepareInfo = "color=" + Integer.toHexString(color) + " bottomY=" + bottomY + " range=" + range + " camY=" + cameraPos.y;
-		RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(6 * quads);
-		this.writeUniforms(config, color, light, current, cloudSpaceX, cloudSpaceZ, (float) (cloudBottom - cameraPos.y), sinceBuild, flowX, flowZ);
-	}
-
-	private int pendingRevision = -1;
-	private static final float INSIDE_FADE_SECONDS = 0.5F;
-	private boolean cameraInsideCloud;
-	private float insideAmount;
-	private long lastInsideNanos = System.nanoTime();
-
-	private CloudShape desiredShape(ClientLevel level, NimbusConfig config, float rain, float thunder, double seconds, LightState light) {
 		long seed = ((BiomeManagerAccessor) level.getBiomeManager()).nimbusclouds$getBiomeZoomSeed();
 		seed ^= level.dimension().identifier().hashCode() * 0x9E3779B97F4A7C15L;
-		double coverage = Math.min(1.0, config.coverage + rain * 0.25 + thunder * 0.15);
-		coverage = Math.round(coverage * 50.0) / 50.0;
-		double stormThreshold = 1.01;
-		if (config.storms) {
-			double frequency = Math.min(1.0, config.stormFrequency + thunder * 0.4);
-			if (frequency > 0.0) {
-				stormThreshold = Math.round((1.0 - frequency * 0.42) * 50.0) / 50.0;
+		int quads = 0;
+		for (Layer layer : this.layers) {
+			CloudShape shape = desiredShape(layer.kind, seed, config, rain, thunder, seconds, light);
+			if (shape == null) {
+				layer.release();
+				continue;
 			}
+
+			layer.prepare(config, shape, color, light, cloudBottom + layer.kind.altitude, radiusBlocks, cameraPos, seconds);
+			quads = Math.max(quads, Math.max(layer.meshFaces, layer.insideFaces));
+		}
+
+		if (quads > 0) {
+			this.lastPrepareInfo = "color=" + Integer.toHexString(color) + " bottomY=" + bottomY + " range=" + range + " camY=" + cameraPos.y;
+			RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(6 * quads);
+		}
+
+		double camY = cameraPos.y;
+		Arrays.sort(this.drawOrder, Comparator.comparingDouble((Layer layer) -> -Math.abs(camY - (cloudBottom + layer.kind.altitude + 40.0))));
+	}
+
+	/** @return the shape for this level now, or null when the level is switched off */
+	private static @Nullable CloudShape desiredShape(
+		CloudKind kind, long seed, NimbusConfig config, float rain, float thunder, double seconds, LightState light
+	) {
+		double coverage;
+		double stormThreshold = 1.01;
+		double thickness;
+		int layers;
+		switch (kind) {
+			case CUMULUS -> {
+				coverage = Math.min(1.0, config.coverage + rain * 0.25 + thunder * 0.15);
+				if (config.storms) {
+					double frequency = Math.min(1.0, config.stormFrequency + thunder * 0.4);
+					if (frequency > 0.0) {
+						stormThreshold = Math.round((1.0 - frequency * 0.42) * 50.0) / 50.0;
+					}
+				}
+
+				thickness = config.thickness;
+				layers = CloudShape.layersFor(config.thickness, config.cellHeight);
+			}
+			case ALTOCUMULUS -> {
+				// Rain comes with a grey altostratus sheet above the low clouds.
+				coverage = config.midClouds <= 0.0 ? 0.0 : Math.min(1.0, config.midClouds + rain * 0.45);
+				thickness = kind.fixedLayers * config.cellHeight;
+				layers = kind.fixedLayers;
+			}
+			case CIRRUS -> {
+				coverage = config.highClouds * (1.0 - rain * 0.4);
+				thickness = config.cellHeight;
+				layers = kind.fixedLayers;
+			}
+			default -> {
+				coverage = config.stratosphericClouds ? 1.0 : 0.0;
+				thickness = config.cellHeight;
+				layers = kind.fixedLayers;
+			}
+		}
+
+		if (coverage <= 0.0) {
+			return null;
 		}
 
 		double time = 0.0;
@@ -267,12 +234,12 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		return new CloudShape(
-			seed,
-			config.cellWidth,
+			kind.seed(seed),
+			config.cellWidth * kind.widthScale,
 			config.cellHeight,
-			CloudShape.layersFor(config.thickness, config.cellHeight),
-			coverage,
-			config.thickness,
+			layers,
+			Math.round(coverage * 50.0) / 50.0,
+			thickness,
 			stormThreshold,
 			time,
 			light.meshX(),
@@ -281,57 +248,263 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			// The wind pattern is sampled every step even when shapes do not evolve: it keeps moving.
 			Math.floor(seconds / EVOLUTION_STEP_SECONDS) * EVOLUTION_STEP_SECONDS,
 			config.windVariation,
-			config.convergence
+			config.convergence,
+			kind,
+			Math.toRadians(config.windDirection)
 		);
 	}
 
-	private void upload(CloudMesher.Mesh built) {
-		int bytes = built.byteLength();
-		if (this.meshBuffer == null || this.meshBuffer.size() < bytes) {
+	/** One cloud level: its mesh, the faces around the camera, and their GPU buffers. */
+	private final class Layer {
+		final CloudKind kind;
+		@Nullable MappableRingBuffer ubo;
+		@Nullable MappableRingBuffer meshBuffer;
+		@Nullable MappableRingBuffer insideBuffer;
+		CloudMesher.@Nullable Mesh mesh;
+		@Nullable CompletableFuture<CloudMesher.Mesh> pending;
+		int pendingRevision = -1;
+		int builtRevision = -1;
+		int meshFaces;
+		int insideFaces;
+		CloudMesher.@Nullable Mesh insideMesh;
+		int insideX = Integer.MIN_VALUE;
+		int insideY = Integer.MIN_VALUE;
+		int insideZ = Integer.MIN_VALUE;
+		boolean cameraInsideCloud;
+		float insideAmount;
+		long lastInsideNanos = System.nanoTime();
+		volatile long lastBuildMillis = -1L;
+
+		Layer(CloudKind kind) {
+			this.kind = kind;
+		}
+
+		void prepare(
+			NimbusConfig config, CloudShape shape, int color, LightState light, double base, int radiusBlocks, Vec3 cameraPos, double seconds
+		) {
+			double windAngle = Math.toRadians(config.windDirection);
+			double speed = config.windSpeed * this.kind.windFactor;
+			double cloudSpaceX = cameraPos.x - Math.cos(windAngle) * speed * seconds;
+			double cloudSpaceZ = cameraPos.z - Math.sin(windAngle) * speed * seconds;
+			int radius = Math.min(
+				CloudMesher.MAX_RADIUS, Math.max(4, (int) Math.ceil(radiusBlocks * this.kind.radiusFactor / shape.cellWidth()))
+			);
+			int camCellX = (int) Math.floor(cloudSpaceX / shape.cellWidth());
+			int camCellZ = (int) Math.floor(cloudSpaceZ / shape.cellWidth());
+
+			if (this.pending != null && this.pending.isDone()) {
+				CompletableFuture<CloudMesher.Mesh> done = this.pending;
+				this.pending = null;
+				this.upload(done.join());
+			}
+
+			CloudMesher.Mesh current = this.mesh;
+			double drift = REBUILD_DRIFT_BLOCKS * this.kind.widthScale;
+			boolean stale = current == null
+				|| this.builtRevision != NimbusConfig.revision()
+				|| !current.shape().equals(shape)
+				|| current.radius() != radius
+				|| Math.abs(camCellX - current.centerX()) * shape.cellWidth() > drift
+				|| Math.abs(camCellZ - current.centerZ()) * shape.cellWidth() > drift;
+			if (stale && this.pending == null) {
+				int revision = NimbusConfig.revision();
+				// Heights are copied here, on the render thread; the heavy terrain work happens on the worker.
+				TerrainGrid terrainGrid = config.terrainInteraction && this.kind == CloudKind.CUMULUS
+					? TerrainHeightCache.INSTANCE.snapshot(cameraPos.x, cameraPos.z, radius * (double) shape.cellWidth() + TerrainContext.PART_WIDTH, TERRAIN_FADE_IN_MILLIS)
+					: TerrainGrid.EMPTY;
+				// Where cloud space sat over the world when this mesh's wind step began.
+				double windOffsetX = Math.cos(windAngle) * speed * shape.windTime();
+				double windOffsetZ = Math.sin(windAngle) * speed * shape.windTime();
+				this.pending = CompletableFuture.supplyAsync(() -> {
+					long start = System.nanoTime();
+					TerrainContext terrain = terrainGrid.isEmpty()
+						? null
+						: TerrainContext.create(terrainGrid, windOffsetX, windOffsetZ, base, shape.thickness());
+					CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius, terrain);
+					this.lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
+					return built;
+				}, NimbusCloudRenderer.this.worker);
+				this.pendingRevision = revision;
+			}
+
+			if (current == null) {
+				this.meshFaces = 0;
+				this.insideFaces = 0;
+				return;
+			}
+
+			// Everything below uses the uploaded mesh's own cell size, which may lag behind the settings.
+			CloudShape meshShape = current.shape();
+			int cellWidth = meshShape.cellWidth();
+			int cellHeight = meshShape.cellHeight();
+
+			// Local wind keeps moving each column in the shader until the next rebuild. Clouds near the
+			// camera have moved by the wind at the camera, so look for the camera's cell in the unmoved mesh.
+			float sinceBuild = (float) Math.max(0.0, seconds - meshShape.windTime());
+			float flowX = 0.0F;
+			float flowZ = 0.0F;
+			if (current.flow() != null) {
+				double[] sample = new double[5];
+				current.flow().sample(cloudSpaceX / cellWidth - current.centerX(), cloudSpaceZ / cellWidth - current.centerZ(), sample);
+				flowX = (float) (sample[2] * sinceBuild);
+				flowZ = (float) (sample[3] * sinceBuild);
+			}
+
+			this.updateInsideFaces(
+				current,
+				(int) Math.floor((cloudSpaceX - flowX) / cellWidth) - current.centerX(),
+				(int) Math.floor((cameraPos.y - base) / cellHeight),
+				(int) Math.floor((cloudSpaceZ - flowZ) / cellWidth) - current.centerZ()
+			);
+
+			// Inside a cloud, nearby voxels turn see-through over about half a second, so the player is never blind.
+			long now = System.nanoTime();
+			float step = Math.min(1.0F, (now - this.lastInsideNanos) / 1.0E9F / INSIDE_FADE_SECONDS);
+			this.lastInsideNanos = now;
+			this.insideAmount += ((this.cameraInsideCloud ? 1.0F : 0.0F) - this.insideAmount) * step;
+
+			if (this.meshFaces > 0 || this.insideFaces > 0) {
+				this.writeUniforms(config, color, light, current, cloudSpaceX, cloudSpaceZ, (float) (base - cameraPos.y), sinceBuild, flowX, flowZ);
+			}
+		}
+
+		private void upload(CloudMesher.Mesh built) {
+			int bytes = built.byteLength();
+			if (this.meshBuffer == null || this.meshBuffer.size() < bytes) {
+				if (this.meshBuffer != null) {
+					this.meshBuffer.close();
+				}
+
+				int capacity = Math.max(64 * 1024, (int) (bytes * 1.25));
+				this.meshBuffer = new MappableRingBuffer(() -> "Nimbus cloud faces", USAGE_TEXEL, capacity);
+			}
+
+			if (bytes > 0) {
+				this.meshBuffer.rotate();
+				try (GpuBufferSlice.MappedView view = this.meshBuffer.currentBuffer().map(false, true)) {
+					view.data().put(built.faces(), 0, bytes);
+				}
+			}
+
+			this.mesh = built;
+			this.meshFaces = built.faceCount();
+			this.builtRevision = this.pendingRevision;
+			this.insideMesh = null;
+		}
+
+		private void updateInsideFaces(CloudMesher.Mesh current, int camX, int camY, int camZ) {
+			if (current == this.insideMesh && camX == this.insideX && camY == this.insideY && camZ == this.insideZ) {
+				return;
+			}
+
+			this.insideMesh = current;
+			this.insideX = camX;
+			this.insideY = camY;
+			this.insideZ = camZ;
+			CloudMesher.FaceWriter faces = CloudMesher.insideFaces(current, camX, camY, camZ);
+			this.cameraInsideCloud = faces.cameraInside;
+			this.insideFaces = faces.count;
+			if (faces.count == 0) {
+				return;
+			}
+
+			if (this.insideBuffer == null) {
+				this.insideBuffer = new MappableRingBuffer(() -> "Nimbus cloud inside faces", USAGE_TEXEL, INSIDE_BYTES);
+			}
+
+			this.insideBuffer.rotate();
+			try (GpuBufferSlice.MappedView view = this.insideBuffer.currentBuffer().map(false, true)) {
+				view.data().put(faces.data, 0, faces.count * CloudMesher.BYTES_PER_FACE);
+			}
+		}
+
+		private void writeUniforms(
+			NimbusConfig config, int color, LightState light, CloudMesher.Mesh current, double cloudSpaceX, double cloudSpaceZ, float relativeBottom,
+			float sinceBuild, float flowX, float flowZ
+		) {
+			CloudShape shape = current.shape();
+			Vector4f cloudColor = ARGB.vector4fFromARGB32(color);
+			if (this.ubo == null) {
+				this.ubo = new MappableRingBuffer(() -> "Nimbus cloud UBO", USAGE_UBO, UBO_SIZE);
+			}
+
+			try (GpuBufferSlice.MappedView view = this.ubo.currentBuffer().map(false, true)) {
+				Std140Builder.intoBuffer(view.data())
+					.putVec4(cloudColor)
+					.putVec4(
+						(float) (current.centerX() * (double) shape.cellWidth() - cloudSpaceX),
+						relativeBottom,
+						(float) (current.centerZ() * (double) shape.cellWidth() - cloudSpaceZ),
+						(float) config.opacity * this.kind.opacity
+					)
+					.putVec4(shape.cellWidth(), shape.cellHeight(), shape.cellWidth(), shape.layers())
+					.putVec4(light.dirX(), light.dirY(), light.dirZ(), light.strength())
+					.putVec4(light.sunset())
+					.putVec4(light.tint().x(), light.tint().y(), light.tint().z(), (float) current.radius() * shape.cellWidth())
+					.putIVec4(
+						current.flow() == null ? 0 : current.flow().origin(),
+						FlowGrid.SPACING,
+						current.flow() == null ? 0 : current.flow().side(),
+						current.flowOffset()
+					)
+					.putVec4(sinceBuild, flowX, flowZ, this.insideAmount)
+					.putVec4(this.kind.iridescence, this.kind.softShading, 0.0F, this.kind.ordinal());
+			}
+		}
+
+		boolean hasSomethingToDraw() {
+			return this.ubo != null && (this.meshFaces > 0 || this.insideFaces > 0);
+		}
+
+		void draw(RenderPass renderPass) {
+			renderPass.setUniform("CloudInfo", this.ubo.currentBuffer());
+			if (this.meshFaces > 0 && this.meshBuffer != null) {
+				renderPass.setUniform("CloudFaces", this.meshBuffer.currentBuffer());
+				renderPass.drawIndexed(6 * this.meshFaces, 1, 0, 0, 0);
+			}
+
+			if (this.insideFaces > 0 && this.insideBuffer != null) {
+				renderPass.setUniform("CloudFaces", this.insideBuffer.currentBuffer());
+				renderPass.drawIndexed(6 * this.insideFaces, 1, 0, 0, 0);
+			}
+		}
+
+		boolean holdsResources() {
+			return this.ubo != null || this.meshBuffer != null || this.insideBuffer != null || this.mesh != null || this.pending != null;
+		}
+
+		void release() {
+			this.pending = null;
+			this.builtRevision = -1;
+			this.close();
+		}
+
+		void close() {
+			if (this.ubo != null) {
+				this.ubo.close();
+				this.ubo = null;
+			}
+
 			if (this.meshBuffer != null) {
 				this.meshBuffer.close();
+				this.meshBuffer = null;
 			}
 
-			int capacity = Math.max(64 * 1024, (int) (bytes * 1.25));
-			this.meshBuffer = new MappableRingBuffer(() -> "Nimbus cloud faces", USAGE_TEXEL, capacity);
-		}
-
-		if (bytes > 0) {
-			this.meshBuffer.rotate();
-			try (GpuBufferSlice.MappedView view = this.meshBuffer.currentBuffer().map(false, true)) {
-				view.data().put(built.faces(), 0, bytes);
+			if (this.insideBuffer != null) {
+				this.insideBuffer.close();
+				this.insideBuffer = null;
 			}
+
+			this.mesh = null;
+			this.insideMesh = null;
+			this.meshFaces = 0;
+			this.insideFaces = 0;
 		}
 
-		this.mesh = built;
-		this.meshFaces = built.faceCount();
-		this.builtRevision = this.pendingRevision;
-		this.insideMesh = null;
-	}
-
-	private void updateInsideFaces(CloudMesher.Mesh current, int camX, int camY, int camZ) {
-		if (current == this.insideMesh && camX == this.insideX && camY == this.insideY && camZ == this.insideZ) {
-			return;
-		}
-
-		this.insideMesh = current;
-		this.insideX = camX;
-		this.insideY = camY;
-		this.insideZ = camZ;
-		CloudMesher.FaceWriter faces = CloudMesher.insideFaces(current, camX, camY, camZ);
-		this.cameraInsideCloud = faces.cameraInside;
-		this.insideFaces = faces.count;
-		if (faces.count == 0) {
-			return;
-		}
-
-		if (this.insideBuffer == null) {
-			this.insideBuffer = new MappableRingBuffer(() -> "Nimbus cloud inside faces", USAGE_TEXEL, INSIDE_BYTES);
-		}
-
-		this.insideBuffer.rotate();
-		try (GpuBufferSlice.MappedView view = this.insideBuffer.currentBuffer().map(false, true)) {
-			view.data().put(faces.data, 0, faces.count * CloudMesher.BYTES_PER_FACE);
+		String describe() {
+			CloudMesher.Mesh m = this.mesh;
+			return this.kind.name().toLowerCase(Locale.ROOT) + ":" + this.meshFaces + (this.pending != null ? "*" : "")
+				+ (m == null ? "" : "/" + this.lastBuildMillis + "ms");
 		}
 	}
 
@@ -379,46 +552,23 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		);
 	}
 
-	private void writeUniforms(
-		NimbusConfig config, int color, LightState light, CloudMesher.Mesh current, double cloudSpaceX, double cloudSpaceZ, float relativeBottom,
-		float sinceBuild, float flowX, float flowZ
-	) {
-		CloudShape shape = current.shape();
-		Vector4f cloudColor = ARGB.vector4fFromARGB32(color);
-		if (this.ubo == null) {
-			this.ubo = new MappableRingBuffer(() -> "Nimbus cloud UBO", USAGE_UBO, UBO_SIZE);
-		}
-
-		try (GpuBufferSlice.MappedView view = this.ubo.currentBuffer().map(false, true)) {
-			Std140Builder.intoBuffer(view.data())
-				.putVec4(cloudColor)
-				.putVec4(
-					(float) (current.centerX() * (double) shape.cellWidth() - cloudSpaceX),
-					relativeBottom,
-					(float) (current.centerZ() * (double) shape.cellWidth() - cloudSpaceZ),
-					(float) config.opacity
-				)
-				.putVec4(shape.cellWidth(), shape.cellHeight(), shape.cellWidth(), shape.layers())
-				.putVec4(light.dirX(), light.dirY(), light.dirZ(), light.strength())
-				.putVec4(light.sunset())
-				.putVec4(light.tint().x(), light.tint().y(), light.tint().z(), (float) current.radius() * shape.cellWidth())
-				.putIVec4(
-					current.flow() == null ? 0 : current.flow().origin(),
-					FlowGrid.SPACING,
-					current.flow() == null ? 0 : current.flow().side(),
-					current.flowOffset()
-				)
-				.putVec4(sinceBuild, flowX, flowZ, this.insideAmount);
-		}
-	}
-
 	private static float smoothstep(float edge0, float edge1, float x) {
 		float t = Math.max(0.0F, Math.min(1.0F, (x - edge0) / (edge1 - edge0)));
 		return t * t * (3.0F - 2.0F * t);
 	}
 
 	private boolean hasSomethingToDraw() {
-		return this.ubo != null && (this.meshFaces > 0 || this.insideFaces > 0) && !this.failed;
+		if (this.failed) {
+			return false;
+		}
+
+		for (Layer layer : this.layers) {
+			if (layer.hasSomethingToDraw()) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	public void render(final RenderPass renderPass) {
@@ -455,26 +605,29 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		renderPass.setUniform("DynamicTransforms", dynamicTransforms);
 		renderPass.setIndexBuffer(indices.getBuffer(), indices.type());
 		renderPass.setVertexBuffer(0, null);
-		renderPass.setUniform("CloudInfo", this.ubo.currentBuffer());
-		if (this.meshFaces > 0 && this.meshBuffer != null) {
-			renderPass.setUniform("CloudFaces", this.meshBuffer.currentBuffer());
-			renderPass.drawIndexed(6 * this.meshFaces, 1, 0, 0, 0);
-		}
-
-		if (this.insideFaces > 0 && this.insideBuffer != null) {
-			renderPass.setUniform("CloudFaces", this.insideBuffer.currentBuffer());
-			renderPass.drawIndexed(6 * this.insideFaces, 1, 0, 0, 0);
+		for (Layer layer : this.drawOrder) {
+			if (layer.hasSomethingToDraw()) {
+				layer.draw(renderPass);
+			}
 		}
 	}
 
-	/** One-line summary for debugging and the automated test. */
+	/** One-line summary for debugging and the automated test (details of the low level, faces of all). */
 	public String debugState() {
-		CloudMesher.Mesh m = this.mesh;
-		return "faces=" + this.meshFaces + " inside=" + this.insideFaces + " inCloud=" + this.cameraInsideCloud + String.format(java.util.Locale.ROOT, "/%.2f", this.insideAmount) + " pending=" + (this.pending != null) + " failed=" + this.failed
+		Layer low = this.layers[CloudKind.CUMULUS.ordinal()];
+		CloudMesher.Mesh m = low.mesh;
+		StringBuilder levels = new StringBuilder();
+		for (Layer layer : this.layers) {
+			levels.append(levels.isEmpty() ? "" : ",").append(layer.describe());
+		}
+
+		return "faces=" + low.meshFaces + " inside=" + low.insideFaces + " inCloud=" + low.cameraInsideCloud
+			+ String.format(Locale.ROOT, "/%.2f", low.insideAmount) + " pending=" + (low.pending != null) + " failed=" + this.failed
+			+ " levels=" + levels
 			+ (m == null ? " mesh=none" : " center=" + m.centerX() + "," + m.centerZ() + " radius=" + m.radius() + " shape=" + m.shape())
 			+ (m != null && m.flow() != null ? " " + m.flow().stats() : "")
 			+ (m != null && m.terrain() != null ? " terrain=" + m.terrain().describe() : " terrain=none")
-			+ " buildMs=" + this.lastBuildMillis + " lastPrepare=" + this.lastPrepareInfo;
+			+ " buildMs=" + low.lastBuildMillis + " lastPrepare=" + this.lastPrepareInfo;
 	}
 
 	/**
@@ -482,7 +635,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	 * Brightness is cloud top height, yellow means the base was lifted, red marks ground that reaches the clouds.
 	 */
 	public void writeTopMap(java.nio.file.Path file, int worldX0, int worldZ0, int sizeBlocks) throws java.io.IOException {
-		CloudMesher.Mesh m = this.mesh;
+		CloudMesher.Mesh m = this.layers[CloudKind.CUMULUS.ordinal()].mesh;
 		if (m == null) {
 			return;
 		}
@@ -531,48 +684,30 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		javax.imageio.ImageIO.write(image, "png", file.toFile());
 	}
 
-	private String lastPrepareInfo = "never";
-	private volatile long lastBuildMillis = -1L;
-
 	public void endFrame() {
-		if (this.ubo != null) {
-			this.ubo.rotate();
+		for (Layer layer : this.layers) {
+			if (layer.ubo != null) {
+				layer.ubo.rotate();
+			}
 		}
 
-		// Clouds switched off (by the player or another mod): vanilla stops calling prepare, so free the mesh.
+		// Clouds switched off (by the player or another mod): vanilla stops calling prepare, so free the meshes.
 		if (System.nanoTime() - this.lastPrepareNanos > IDLE_RELEASE_NANOS && this.holdsResources()) {
 			this.release();
 		}
 	}
 
-	private static final long IDLE_RELEASE_NANOS = 5_000_000_000L;
-	private long lastPrepareNanos = System.nanoTime();
-
-	/** Called by vanilla when resources reload: build a fresh mesh, keep drawing the old one meanwhile. */
+	/** Called by vanilla when resources reload: build fresh meshes, keep drawing the old ones meanwhile. */
 	public void markForRebuild() {
-		this.builtRevision = -1;
+		for (Layer layer : this.layers) {
+			layer.builtRevision = -1;
+		}
 	}
 
 	@Override
 	public void close() {
-		if (this.ubo != null) {
-			this.ubo.close();
-			this.ubo = null;
+		for (Layer layer : this.layers) {
+			layer.close();
 		}
-
-		if (this.meshBuffer != null) {
-			this.meshBuffer.close();
-			this.meshBuffer = null;
-		}
-
-		if (this.insideBuffer != null) {
-			this.insideBuffer.close();
-			this.insideBuffer = null;
-		}
-
-		this.mesh = null;
-		this.insideMesh = null;
-		this.meshFaces = 0;
-		this.insideFaces = 0;
 	}
 }

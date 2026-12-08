@@ -19,5 +19,8 @@
 	"nimbusclouds.config.windVariation": "Wind variation",
 	"nimbusclouds.config.convergence": "Cloud merging",
 	"nimbusclouds.config.terrainInteraction": "Clouds avoid terrain",
-	"nimbusclouds.config.shaderPackActive": "Disabled while a shader pack is in use: the pack draws the clouds"
+	"nimbusclouds.config.shaderPackActive": "Disabled while a shader pack is in use: the pack draws the clouds",
+	"nimbusclouds.config.midClouds": "Mid clouds (altocumulus)",
+	"nimbusclouds.config.highClouds": "High clouds (cirrus)",
+	"nimbusclouds.config.stratosphericClouds": "Stratospheric clouds"
 }

@@ -51,6 +51,9 @@ public final class NimbusConfigScreen extends Screen {
 		this.add(toggle("storms", c.storms, v -> c.storms = v));
 		this.add(slider("stormFrequency", 0.0, 1.0, c.stormFrequency, v -> c.stormFrequency = v, NimbusConfigScreen::percent));
 		this.add(toggle("terrainInteraction", c.terrainInteraction, v -> c.terrainInteraction = v));
+		this.add(slider("midClouds", 0.0, 1.0, c.midClouds, v -> c.midClouds = Math.round(v * 20.0) / 20.0, NimbusConfigScreen::percent));
+		this.add(slider("highClouds", 0.0, 1.0, c.highClouds, v -> c.highClouds = Math.round(v * 20.0) / 20.0, NimbusConfigScreen::percent));
+		this.add(toggle("stratosphericClouds", c.stratosphericClouds, v -> c.stratosphericClouds = v));
 
 		int bottom = this.height - 28;
 		this.layoutOptions(bottom - 4);

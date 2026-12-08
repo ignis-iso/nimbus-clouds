@@ -19,6 +19,10 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
   | ![](docs/screenshots/terrain_map.png) | ![](docs/screenshots/terrain_map_off.png) |
 
   Mapa visto de cima, gerado pelo teste automático: quanto mais claro, mais alto o topo da nuvem; amarelo indica a base elevada; azul é céu aberto. O quadrado laranja é um morro que chega à altura das nuvens, e o vermelho é uma torre bem mais alta que elas.
+- **Vários níveis de nuvens:** acima dos cúmulos há três camadas independentes, cada uma com o próprio vento, forma e iluminação:
+  - **altocúmulos** (~220 blocos acima): campos de flocos pequenos em fileiras, que ficam mais comuns com chuva;
+  - **cirros** (~480 acima): faixas finas e longas alinhadas com o vento, que continuam iluminadas em rosa e laranja depois que o sol se põe;
+  - **nuvens estratosféricas (nacaradas)** (~900 acima): raras, em ondas finas sobre poucas regiões do céu, com cores de arco-íris pastel que brilham no nascer e no pôr do sol.
 - **Células de tempestade:** torres altas e escuras que andam com o vento. Com chuva há mais cobertura, e com trovoada há mais tempestades.
 - Funciona com os dois modos de transparência do 26.3, o OIT e o clássico, e respeita as opções vanilla "Nuvens" (Desligadas/Rápidas/Detalhadas) e "Distância das nuvens".
 - Se acontecer algum erro no renderizador, o mod volta sozinho para as nuvens vanilla em vez de travar o jogo.
@@ -64,6 +68,9 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Opacidade | 100% | |
 | Células de tempestade / frequência | ligado / 35% | |
 | Nuvens desviam do terreno | ligado | Subir sobre morros e se abrir em volta de picos e construções |
+| Nuvens médias (altocúmulos) | 30% | Cobertura da camada média; aumenta com chuva. 0 desliga |
+| Nuvens altas (cirros) | 40% | Cobertura dos cirros; diminui com chuva. 0 desliga |
+| Nuvens estratosféricas | ligado | Nuvens nacaradas raras, bem no alto |
 
 ## Compilar
 
