@@ -33,6 +33,15 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
 
 O mod é nativo de Fabric, então **não precisa do Kilt**.
 
+## Outros mods de renderização
+
+Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
+
+- **Sodium:** funciona sem ajustes.
+- **Iris:** sem shader pack, funciona normalmente. Com um shader pack ativo, o Nimbus se desliga sozinho e libera a memória, e as nuvens ficam por conta do pack (o Iris não sabe desenhar o pipeline próprio do Nimbus). A tela de configurações avisa quando isso acontece.
+- **Distant Horizons:** o Nimbus impede que o DH desligue a opção "Nuvens" do jogo e desliga as nuvens do próprio DH enquanto estiver ativo, sem alterar a configuração salva do DH. Se uma sessão anterior com o DH já tiver desligado a opção "Nuvens", ligue-a de novo nas opções de vídeo. Limitação conhecida: olhando de cima, o terreno distante do DH ainda aparece na frente das nuvens.
+- **Voxy:** funciona (testado com Voxy 0.2.20-beta e Sodium 0.9.2). Hoje não existe combinação de versões de Voxy e Iris que funcione junta no 26.3.
+
 ## Configuração
 
 - Pelo Mod Menu: botão de configurações do Nimbus Clouds.
@@ -88,4 +97,4 @@ As imagens ficam em `build/run/clientGameTest/screenshots/`.
 
 - Sombras das nuvens no chão e feixes de luz (precisam mexer no shader de terreno).
 - Chuva só embaixo das tempestades. Hoje o clima continua global como no vanilla; as tempestades são só visuais.
-- Integração com Distant Horizons.
+- Nuvens do Nimbus com shader packs do Iris e nuvens respeitando a profundidade do terreno distante do Distant Horizons (ver [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md)).

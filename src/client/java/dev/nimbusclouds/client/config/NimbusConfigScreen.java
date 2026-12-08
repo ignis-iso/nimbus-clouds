@@ -1,5 +1,6 @@
 package dev.nimbusclouds.client.config;
 
+import dev.nimbusclouds.client.compat.IrisCompat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.DoubleConsumer;
@@ -118,6 +119,9 @@ public final class NimbusConfigScreen extends Screen {
 	public void extractRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float a) {
 		super.extractRenderState(graphics, mouseX, mouseY, a);
 		graphics.centeredText(this.font, this.title, this.width / 2, this.top - 18, 0xFFFFFFFF);
+		if (IrisCompat.shaderPackInUse()) {
+			graphics.centeredText(this.font, Component.translatable("nimbusclouds.config.shaderPackActive"), this.width / 2, this.height - 40, 0xFFFFCC66);
+		}
 	}
 
 	@Override

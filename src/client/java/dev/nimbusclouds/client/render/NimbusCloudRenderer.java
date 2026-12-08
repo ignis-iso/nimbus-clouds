@@ -13,6 +13,7 @@ import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.nimbusclouds.client.cloud.CloudMesher;
 import dev.nimbusclouds.client.cloud.CloudShape;
 import dev.nimbusclouds.client.cloud.FlowGrid;
+import dev.nimbusclouds.client.compat.IrisCompat;
 import dev.nimbusclouds.client.config.NimbusConfig;
 import dev.nimbusclouds.client.mixin.BiomeManagerAccessor;
 import dev.nimbusclouds.client.terrain.TerrainContext;
@@ -86,13 +87,38 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private NimbusCloudRenderer() {
 	}
 
+	/** Whether Nimbus should draw the clouds right now (setting on, no failure, no shader pack). */
+	public static boolean enabled() {
+		return NimbusConfig.get().enabled && !INSTANCE.failed && !IrisCompat.shaderPackInUse();
+	}
+
+	/**
+	 * {@link #enabled()}, for the render thread: when Nimbus steps aside, its mesh and buffers
+	 * (several MB) are freed instead of kept around.
+	 */
 	public static boolean active() {
-		return NimbusConfig.get().enabled && !INSTANCE.failed;
+		boolean enabled = enabled();
+		if (!enabled && INSTANCE.holdsResources()) {
+			INSTANCE.release();
+		}
+
+		return enabled;
+	}
+
+	private boolean holdsResources() {
+		return this.ubo != null || this.meshBuffer != null || this.insideBuffer != null || this.mesh != null || this.pending != null;
+	}
+
+	private void release() {
+		this.pending = null;
+		this.builtRevision = -1;
+		this.close();
 	}
 
 	public void prepare(
 		final int color, final CloudStatus cloudStatus, final float bottomY, final int range, final Vec3 cameraPos, final long gameTime, final float partialTicks
 	) {
+		this.lastPrepareNanos = System.nanoTime();
 		try {
 			this.doPrepare(color, cloudStatus, bottomY, range, cameraPos, gameTime, partialTicks);
 		} catch (RuntimeException e) {
@@ -501,7 +527,15 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		if (this.ubo != null) {
 			this.ubo.rotate();
 		}
+
+		// Clouds switched off (by the player or another mod): vanilla stops calling prepare, so free the mesh.
+		if (System.nanoTime() - this.lastPrepareNanos > IDLE_RELEASE_NANOS && this.holdsResources()) {
+			this.release();
+		}
 	}
+
+	private static final long IDLE_RELEASE_NANOS = 5_000_000_000L;
+	private long lastPrepareNanos = System.nanoTime();
 
 	/** Called by vanilla when resources reload: build a fresh mesh, keep drawing the old one meanwhile. */
 	public void markForRebuild() {

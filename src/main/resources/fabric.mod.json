@@ -22,6 +22,10 @@
 		{
 			"config": "nimbusclouds.client.mixins.json",
 			"environment": "client"
+		},
+		{
+			"config": "nimbusclouds.compat.mixins.json",
+			"environment": "client"
 		}
 	],
 	"depends": {

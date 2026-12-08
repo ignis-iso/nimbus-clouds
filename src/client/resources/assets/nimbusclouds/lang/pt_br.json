@@ -18,5 +18,6 @@
 	"nimbusclouds.config.reset": "Restaurar padrões",
 	"nimbusclouds.config.windVariation": "Variação do vento",
 	"nimbusclouds.config.convergence": "Fusão das nuvens",
-	"nimbusclouds.config.terrainInteraction": "Nuvens desviam do terreno"
+	"nimbusclouds.config.terrainInteraction": "Nuvens desviam do terreno",
+	"nimbusclouds.config.shaderPackActive": "Desativado enquanto um shader pack estiver em uso: o pack desenha as nuvens"
 }

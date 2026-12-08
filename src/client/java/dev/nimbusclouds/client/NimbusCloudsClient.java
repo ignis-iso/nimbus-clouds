@@ -3,6 +3,8 @@ package dev.nimbusclouds.client;
 import com.mojang.brigadier.Command;
 import dev.nimbusclouds.client.config.NimbusConfig;
 import dev.nimbusclouds.client.config.NimbusConfigScreen;
+import dev.nimbusclouds.client.compat.DistantHorizonsCompat;
+import dev.nimbusclouds.client.render.NimbusCloudRenderer;
 import dev.nimbusclouds.client.render.NimbusPipelines;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
 import net.fabricmc.api.ClientModInitializer;
@@ -20,6 +22,7 @@ public final class NimbusCloudsClient implements ClientModInitializer {
 		// Clouds read terrain heights from what the client has loaded (see TerrainHeightCache).
 		ClientChunkEvents.CHUNK_LOAD.register(TerrainHeightCache.INSTANCE::onChunkLoad);
 		ClientTickEvents.END_CLIENT_TICK.register(TerrainHeightCache.INSTANCE::onEndTick);
+		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> DistantHorizonsCompat.update(NimbusCloudRenderer.enabled()));
 
 		// /nimbusclouds opens the settings screen, for players without Mod Menu.
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(

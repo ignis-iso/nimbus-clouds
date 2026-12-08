@@ -4,6 +4,10 @@ plugins {
 }
 
 repositories {
+	exclusiveContent {
+		forRepository { maven { name = "Modrinth"; url = "https://api.modrinth.com/maven" } }
+		filter { includeGroup "maven.modrinth" }
+	}
 	maven {
 		name = "Terraformers"
 		url = "https://maven.terraformersmc.com/releases/"
@@ -31,6 +35,21 @@ dependencies {
 
 	// Mod Menu is optional: only used to show the config button in the mod list.
 	clientCompileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+	// Optional integrations: only their APIs are used, and only when the mod is installed.
+	clientCompileOnly("maven.modrinth:iris:${project.iris_version}") { transitive = false }
+	clientCompileOnly("maven.modrinth:distanthorizons:${project.distanthorizons_version}") { transitive = false }
+
+	// Try the game with other rendering mods: ./gradlew runClient -Pcompat=sodium,iris,dh
+	def compat = (project.findProperty("compat") ?: "").toString().split(",").collect { it.trim() }.findAll { !it.isEmpty() }
+	if (compat.contains("sodium") || compat.contains("iris")) {
+		runtimeOnly "maven.modrinth:sodium:${project.sodium_version}"
+	}
+	if (compat.contains("iris")) {
+		runtimeOnly "maven.modrinth:iris:${project.iris_version}"
+	}
+	if (compat.contains("dh")) {
+		runtimeOnly "maven.modrinth:distanthorizons:${project.distanthorizons_version}"
+	}
 }
 
 processResources {

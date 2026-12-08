@@ -1,0 +1,10 @@
+{
+	"required": false,
+	"package": "dev.nimbusclouds.client.mixin.compat",
+	"plugin": "dev.nimbusclouds.client.mixin.compat.CompatMixinPlugin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [],
+	"injectors": {
+		"defaultRequire": 0
+	}
+}
