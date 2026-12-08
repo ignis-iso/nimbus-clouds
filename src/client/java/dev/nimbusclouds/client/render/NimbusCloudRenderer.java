@@ -276,7 +276,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		float rain = level.getRainLevel(partialTicks);
 		float thunder = level.getThunderLevel(partialTicks);
 		double seconds = (gameTime + (double) partialTicks) / 20.0;
-		double cloudBottom = bottomY + config.heightOffset;
+		double cloudBottom = Math.max(bottomY + config.heightOffset, config.minHeight > 0 ? config.minHeight : Double.NEGATIVE_INFINITY);
 		this.deckBottomY = cloudBottom;
 		LightState light = computeLight(minecraft, config, partialTicks, rain);
 		this.terrainCut.update(config.terrainInteraction, cameraPos);

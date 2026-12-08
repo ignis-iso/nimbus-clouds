@@ -26,6 +26,8 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			world.getServer().runCommand("gamerule advance_time false");
 			world.getServer().runCommand("gamemode spectator @a");
 			world.getServer().runCommand("weather clear");
+			// The scenes are framed for the vanilla cloud height.
+			setInt(context, "heightOffset", 0);
 
 			// NIMBUS_FOCUS=1 runs only the storm-base and terrain-cut shots, for quick iteration.
 			if (System.getenv("NIMBUS_FOCUS") != null) {
@@ -153,6 +155,10 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			context.setScreen(CloudScreenshotTest::configScreen);
 			context.waitTicks(5);
 			context.takeScreenshot("9_config_screen");
+			// In a small window the list scrolls; the rest of the options must be reachable.
+			context.runOnClient(mc -> mc.gui.screen().mouseScrolled(mc.getWindow().getGuiScaledWidth() / 2.0, 100.0, 0.0, -20.0));
+			context.waitTicks(2);
+			context.takeScreenshot("9b_config_screen_scrolled");
 			context.setScreen(() -> null);
 		}
 	}
@@ -162,6 +168,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		// NIMBUS_FOCUS=horizon shows only the horizon.
 		if ("horizon".equals(System.getenv("NIMBUS_FOCUS"))) {
 			horizonShots(context, world);
+			return;
+		}
+
+		// NIMBUS_FOCUS=height compares cloud base heights seen from sea level.
+		if ("height".equals(System.getenv("NIMBUS_FOCUS"))) {
+			heightShots(context, world);
 			return;
 		}
 
@@ -372,6 +384,19 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		context.takeScreenshot("f3i_horizon_sunset");
 		farShot(context, world, "tp @a 0 600 0 -60 0", "f3j_horizon_above");
 		context.runOnClient(mc -> mc.options.renderDistance().set(5));
+		setFlag(context, "giantStorms", true);
+	}
+
+	/** The clouds from sea level with the base at several minimum heights (0 = vanilla height). */
+	private static void heightShots(ClientGameTestContext context, TestSingleplayerContext world) {
+		setFlag(context, "giantStorms", false);
+		// Vanilla height, the default (+64), and two higher floors.
+		for (int min : new int[] {0, 256, 288, 320}) {
+			setInt(context, "minHeight", min);
+			farShot(context, world, "tp @a 0 64 0 -60 -20", "f3m_height_" + min);
+		}
+
+		setInt(context, "minHeight", 0);
 		setFlag(context, "giantStorms", true);
 	}
 

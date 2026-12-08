@@ -89,7 +89,8 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Luz do sol e da lua | ligado | Iluminação e cores do nascer e do pôr do sol |
 | Cobertura | 50% | Quanto do céu fica coberto quando o tempo está limpo |
 | Espessura | 96 blocos | Altura de referência das nuvens (as tempestades ficam até ~2,6× mais altas) |
-| Altura | +0 | Deslocamento em relação à altura vanilla das nuvens |
+| Altura | +64 | Deslocamento em relação à altura vanilla das nuvens (o padrão põe a base em Y 256 no Overworld, para as nuvens não parecerem tão próximas do nível do mar) |
+| Altura mínima | Sem mínimo | Y mais baixo em que a base das nuvens pode ficar, qualquer que seja a altura ou a dimensão |
 | Distância máxima | 1280 blocos | Limite de alcance (a opção vanilla de distância também vale) |
 | Nuvens distantes | 4096 blocos | Até onde vai a malha distante (0 desliga). Com Distant Horizons ou Voxy, segue a distância deles |
 | Largura e altura do bloco | 4 × 4 | Tamanho de cada bloco de nuvem |
@@ -125,7 +126,7 @@ Para o teste automático, que abre o jogo, cria um mundo e tira screenshots das 
 ./gradlew runClientGameTest
 ```
 
-As imagens ficam em `build/run/clientGameTest/screenshots/`. O teste desliga a névoa do jogo para as capturas mostrarem só as nuvens. Com `NIMBUS_FOCUS=giants` ele mostra cada espécie de cumulonimbo (de lado, ao entardecer, de frente e por baixo da bigorna); com `NIMBUS_FOCUS=1` ele roda também as cenas da base dos cumulonimbos, do horizonte, de uma torre oca atravessando as nuvens e da mudança de forma.
+As imagens ficam em `build/run/clientGameTest/screenshots/`. O teste desliga a névoa do jogo para as capturas mostrarem só as nuvens. Com `NIMBUS_FOCUS=height` ele compara, do nível do mar, a base das nuvens em várias alturas mínimas. Com `NIMBUS_FOCUS=giants` ele mostra cada espécie de cumulonimbo (de lado, ao entardecer, de frente e por baixo da bigorna); com `NIMBUS_FOCUS=1` ele roda também as cenas da base dos cumulonimbos, do horizonte, de uma torre oca atravessando as nuvens e da mudança de forma.
 
 ## Como funciona
 

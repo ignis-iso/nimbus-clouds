@@ -27,8 +27,13 @@ public final class NimbusConfig {
 
 	/** Master switch: when off, vanilla clouds are drawn instead. */
 	public boolean enabled = true;
-	/** Blocks added to the dimension's vanilla cloud height. */
-	public int heightOffset = 0;
+	/**
+	 * Blocks added to the dimension's vanilla cloud height. The default lifts the overworld's base to
+	 * Y 256: at vanilla height the low clouds look too close from sea level.
+	 */
+	public int heightOffset = 64;
+	/** Lowest world Y the cloud base may sit at, whatever the height setting or dimension (0 = no minimum). */
+	public int minHeight = 0;
 	/** Fraction of the sky covered by clouds in clear weather, 0..1. */
 	public double coverage = 0.5;
 	/** Thickness of an average cloud, in blocks. Storm towers grow far taller. */
@@ -134,6 +139,7 @@ public final class NimbusConfig {
 
 	private void sanitize() {
 		this.heightOffset = clamp(this.heightOffset, -128, 256);
+		this.minHeight = this.minHeight <= 0 ? 0 : clamp(this.minHeight, 16, 448);
 		this.coverage = clamp(this.coverage, 0.0, 1.0);
 		this.thickness = clamp(this.thickness, 16, 160);
 		this.cellWidth = clamp(this.cellWidth, 2, 16);
@@ -151,6 +157,11 @@ public final class NimbusConfig {
 			if (this.windVariation == 0.5) this.windVariation = 0.75;
 			if (this.convergence == 0.4) this.convergence = 0.7;
 			this.configVersion = 2;
+		}
+		if (this.configVersion < 3) {
+			// Version 3 raised the default height; files still on the old default move with it.
+			if (this.heightOffset == 0) this.heightOffset = 64;
+			this.configVersion = 3;
 		}
 		this.stormFrequency = clamp(this.stormFrequency, 0.0, 1.0);
 		this.midClouds = Double.isNaN(this.midClouds) ? 0.3 : clamp(this.midClouds, 0.0, 1.0);
