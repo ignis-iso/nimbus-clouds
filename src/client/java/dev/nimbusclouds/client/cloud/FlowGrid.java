@@ -23,6 +23,7 @@ public final class FlowGrid {
 	private final double[] vx;
 	private final double[] vz;
 	private final double[] jacobian;
+	private final double maxSpeed;
 
 	private FlowGrid(int origin, int side, double[] dx, double[] dz, double[] vx, double[] vz, double[] jacobian) {
 		this.origin = origin;
@@ -32,6 +33,17 @@ public final class FlowGrid {
 		this.vx = vx;
 		this.vz = vz;
 		this.jacobian = jacobian;
+		double max = 0.0;
+		for (int k = 0; k < vx.length; k++) {
+			max = Math.max(max, Math.hypot(vx[k], vz[k]));
+		}
+
+		this.maxSpeed = max;
+	}
+
+	/** Fastest local wind on the grid, in blocks per second. */
+	public double maxSpeed() {
+		return this.maxSpeed;
 	}
 
 	public static FlowGrid build(WindField wind, CloudShape shape, int centerX, int centerZ, int radius) {

@@ -18,11 +18,18 @@ import java.util.stream.IntStream;
  *  byte 6:    ao | skyOcclusion << 4    (ao: 0..8 filled cells around the face; sky: 0..15 cells above)
  *  byte 7:    sunlight                  (0..15, how much light reaches the face through the cloud)
  * </pre>
- * Faces are written column by column from the centre outwards, so nearer clouds are drawn
- * first, which keeps the classic (non-OIT) transparency path looking right.
+ * Faces are grouped so the renderer can skip what the camera cannot see (see {@link Mesh#rangeStart}):
+ * solid faces, then fading ones; within each, by angular sector around the centre (and a disc in
+ * the middle), then by direction, then by their position along the direction's axis. The sort is
+ * stable and faces are written from the centre outwards, so among equal keys nearer clouds still
+ * come first, which keeps the classic (non-OIT) transparency path looking right.
  */
 public final class CloudMesher {
 	public static final int BYTES_PER_FACE = 8;
+	/** Angular slices of the ring, culled one by one when outside the view. */
+	public static final int SECTORS = 16;
+	/** Face groups per part (solid, fading): the sectors and the middle disc, each in 6 directions. */
+	private static final int GROUPS = (SECTORS + 1) * 6;
 	/** Columns store how stormy they are in this many steps; faces carry it in 4 (2 bits). */
 	public static final int STORM_FINE = 60;
 	public static final int MAX_RADIUS = 640;
@@ -73,8 +80,28 @@ public final class CloudMesher {
 	 */
 	public record Mesh(
 		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, byte[] faces, int faceCount, FlowGrid flow, int flowOffset,
-		int byteLength, TerrainContext terrain, long[] masks, byte[] storms, int fadingFaces, int stormOffset, int settleOffset
+		int byteLength, TerrainContext terrain, long[] masks, byte[] storms, int fadingFaces, int stormOffset, int settleOffset, int[] groupStarts,
+		int keySpan, int discRadius
 	) {
+		/**
+		 * Index of the first face of a group at or after a position along its axis. Within a group
+		 * (part, sector, direction), faces are sorted by y for up and down faces, z for north and south,
+		 * x for west and east; {@code coord} is that position in {@link #axisCoord} units, 0..keySpan.
+		 *
+		 * @param part   0 solid, 1 fading
+		 * @param sector 0..SECTORS-1, or SECTORS for the disc around the centre
+		 */
+		public int rangeStart(int part, int sector, int dir, int coord) {
+			int c = Math.max(0, Math.min(this.keySpan, coord));
+			int group = (part * (SECTORS + 1) + sector) * 6 + dir;
+			return c == this.keySpan ? this.groupStarts[(group + 1) * this.keySpan] : this.groupStarts[group * this.keySpan + c];
+		}
+
+		/** A layer (y) or a column offset (x or z) as a coordinate for {@link #rangeStart}. */
+		public int axisCoord(int dir, int value) {
+			return dir < 2 ? value : value + this.radius + 1;
+		}
+
 		/** Storm level of a column, 0..3, relative to the mesh centre (0 outside the mesh). */
 		public int storm(int dx, int dz) {
 			int size = 2 * this.radius + 3;
@@ -142,6 +169,84 @@ public final class CloudMesher {
 		}
 
 		return corners;
+	}
+
+	/** Radius in columns of the middle disc, which is not split into sectors (it is almost always in view). */
+	/** Rounds a byte length up to whole four-byte texels (see the shader's CloudFaces). */
+	public static int align4(int bytes) {
+		return (bytes + 3) & ~3;
+	}
+
+	private static int discRadius(int radius) {
+		return Math.max(16, radius / 8);
+	}
+
+	/**
+	 * Sorts the faces in place into groups (see {@link Mesh#rangeStart}) with a stable counting sort.
+	 *
+	 * @return for every key (group × span + coordinate), the index of its first face, and the face count at the end
+	 */
+	private static int[] sortFaces(byte[] faces, int count, int r, int span, int disc) {
+		int keys = 2 * GROUPS * span;
+		int[] starts = new int[keys + 1];
+		int[] key = new int[count];
+		byte[] sectors = sectorTable(r);
+		int side = 2 * r + 3;
+		int disc2 = disc * disc;
+		for (int f = 0; f < count; f++) {
+			int o = f * BYTES_PER_FACE;
+			int dx = (short) ((faces[o] & 255) | (faces[o + 1] << 8));
+			int dz = (short) ((faces[o + 2] & 255) | (faces[o + 3] << 8));
+			int y = faces[o + 4] & 63;
+			int flags = faces[o + 5];
+			int dir = flags & 7;
+			int part = (flags & (APPEARING | VANISHING)) != 0 ? 1 : 0;
+			int sector = dx * dx + dz * dz < disc2 ? SECTORS : sectors[(dx + r + 1) + (dz + r + 1) * side];
+			int coord = dir < 2 ? y : dir < 4 ? dz + r + 1 : dx + r + 1;
+			int k = ((part * (SECTORS + 1) + sector) * 6 + dir) * span + coord;
+			key[f] = k;
+			starts[k + 1]++;
+		}
+
+		for (int k = 0; k < keys; k++) {
+			starts[k + 1] += starts[k];
+		}
+
+		int[] next = Arrays.copyOf(starts, keys);
+		byte[] sorted = new byte[count * BYTES_PER_FACE];
+		for (int f = 0; f < count; f++) {
+			System.arraycopy(faces, f * BYTES_PER_FACE, sorted, next[key[f]]++ * BYTES_PER_FACE, BYTES_PER_FACE);
+		}
+
+		System.arraycopy(sorted, 0, faces, 0, sorted.length);
+		return starts;
+	}
+
+	private static int cachedSectorRadius = -1;
+	private static byte[] cachedSectors = new byte[0];
+
+	/** Sector of every column of a mesh of this radius (with its border), by angle around the centre. */
+	private static synchronized byte[] sectorTable(int radius) {
+		if (radius != cachedSectorRadius) {
+			int side = 2 * radius + 3;
+			byte[] table = new byte[side * side];
+			for (int z = 0; z < side; z++) {
+				for (int x = 0; x < side; x++) {
+					table[x + z * side] = (byte) sectorOf(x - radius - 1, z - radius - 1);
+				}
+			}
+
+			cachedSectors = table;
+			cachedSectorRadius = radius;
+		}
+
+		return cachedSectors;
+	}
+
+	/** Sector of a column: SECTORS slices of the circle, counter-clockwise from -X. */
+	public static int sectorOf(double dx, double dz) {
+		double turn = (Math.atan2(dz, dx) + Math.PI) / (2.0 * Math.PI);
+		return Math.min(SECTORS - 1, Math.max(0, (int) Math.floor(turn * SECTORS)));
 	}
 
 	/** Column offsets inside the circle, packed as (dx, dz) shorts, sorted by distance from the centre. */
@@ -314,10 +419,12 @@ public final class CloudMesher {
 
 		byte[] stormCorners = stormy ? stormCorners(grid) : null;
 		byte[] settleCorners = grid.settle != null ? settleCorners(grid) : null;
-		int stormOffset = stormy ? flowOffset + (flow == null ? 0 : flow.byteLength()) : -1;
-		int settleOffset = settleCorners == null ? -1 : flowOffset + (flow == null ? 0 : flow.byteLength()) + (stormy ? stormCorners.length : 0);
-		int byteLength = flowOffset + (flow == null ? 0 : flow.byteLength()) + (stormy ? stormCorners.length : 0)
-			+ (settleCorners == null ? 0 : settleCorners.length);
+		// The shader reads four bytes at a time: every block starts on a multiple of 4, so a pair of
+		// bytes (a wind node, a settle offset) is always within one read.
+		int stormOffset = stormy ? flowOffset + align4(flow == null ? 0 : flow.byteLength()) : -1;
+		int settleOffset = settleCorners == null ? -1 : flowOffset + align4(flow == null ? 0 : flow.byteLength()) + (stormy ? align4(stormCorners.length) : 0);
+		int byteLength = align4(flowOffset + align4(flow == null ? 0 : flow.byteLength()) + (stormy ? align4(stormCorners.length) : 0)
+			+ (settleCorners == null ? 0 : settleCorners.length));
 		byte[] faces = new byte[Math.max(BYTES_PER_FACE, byteLength)];
 		int pos = 0;
 		for (FaceWriter part : parts) {
@@ -342,8 +449,12 @@ public final class CloudMesher {
 			System.arraycopy(settleCorners, 0, faces, settleOffset, settleCorners.length);
 		}
 
+		int span = Math.max(64, 2 * r + 3);
+		int disc = discRadius(r);
+		int[] starts = sortFaces(faces, total, r, span, disc);
 		return new Mesh(
-			shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks, grid.storms, fadingTotal, stormOffset, settleOffset
+			shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks, grid.storms, fadingTotal, stormOffset, settleOffset,
+			starts, span, disc
 		);
 	}
 
