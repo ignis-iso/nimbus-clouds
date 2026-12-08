@@ -72,7 +72,24 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				shot(context, world, "time set 6000", "tp @a " + gx + " 90 " + gz + " -60 -60", "6m_giant_below");
 				shot(context, world, "time set 6000", "tp @a " + (gx - 1800) + " 1400 " + gz + " -90 20", "6n_giant_above");
 			}
+			// Distant rain: curtains under the storms around, seen from the ground; then without them.
+			setConfig(context, "stormFrequency", 0.6);
+			setConfig(context, "coverage", 0.4);
+			context.waitTicks(200);
+			shot(context, world, "time set 6000", "tp @a 0 -50 0 -60 -6", "6o_distant_rain");
+			shot(context, world, "time set 12000", "tp @a 0 -50 0 90 -6", "6p_distant_rain_sunset");
+			shot(context, world, "time set 12000", "tp @a 0 -50 0 -90 -6", "6q_distant_rain_sunset_east");
+			setFlag(context, "distantRain", false);
+			context.waitTicks(60);
+			shot(context, world, "time set 6000", "tp @a 0 -50 0 -60 -6", "6r_distant_rain_off");
+			setFlag(context, "distantRain", true);
+			setConfig(context, "coverage", 0.5);
 			setConfig(context, "stormFrequency", 0.35);
+			// Shape steps: frames every 2 ticks across a step boundary, with the morph and without it.
+			morphBurst(context, world, "m_on");
+			setMorph(context, false);
+			morphBurst(context, world, "m_off");
+			setMorph(context, true);
 			// Same spot seen from straight above, 30 s apart: columns drift with their local wind.
 			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "6b_top_t0");
 			context.waitTicks(500);
@@ -235,6 +252,30 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			try {
 				Class<?> c = Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer");
 				return (double[]) c.getMethod("nearestGiant", double.class, double.class).invoke(null, 0.0, 0.0);
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+		});
+	}
+
+	/** Frames from 0.4 s before a shape step (every 200 ticks) to 1.6 s after it. */
+	private static void morphBurst(ClientGameTestContext context, TestSingleplayerContext world, String name) {
+		world.getServer().runCommand("time set 6000");
+		world.getServer().runCommand("tp @a 0 230 0 -60 0");
+		context.waitTicks(60);
+		long now = context.computeOnClient(mc -> mc.level.getGameTime());
+		context.waitTicks((int) Math.floorMod(192 - now, 200L) + 200);
+		for (int frame = 0; frame < 20; frame++) {
+			long tick = context.computeOnClient(mc -> mc.level.getGameTime());
+			context.takeScreenshot(String.format("%s_%02d_t%d", name, frame, Math.floorMod(tick, 200L)));
+			context.waitTicks(2);
+		}
+	}
+
+	private static void setMorph(ClientGameTestContext context, boolean value) {
+		context.runOnClient(mc -> {
+			try {
+				Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer").getField("shapeMorph").setBoolean(null, value);
 			} catch (ReflectiveOperationException e) {
 				throw new RuntimeException(e);
 			}

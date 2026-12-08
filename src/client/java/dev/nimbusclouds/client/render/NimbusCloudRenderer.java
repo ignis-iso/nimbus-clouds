@@ -15,6 +15,7 @@ import dev.nimbusclouds.client.cloud.CloudKind;
 import dev.nimbusclouds.client.cloud.CloudMesher;
 import dev.nimbusclouds.client.cloud.CloudShape;
 import dev.nimbusclouds.client.cloud.FlowGrid;
+import dev.nimbusclouds.client.cloud.RainShafts;
 import dev.nimbusclouds.client.compat.DistantHorizonsCompat;
 import dev.nimbusclouds.client.compat.IrisCompat;
 import dev.nimbusclouds.client.compat.VoxyCompat;
@@ -65,12 +66,19 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final int UBO_SIZE = 9 * 16;
+	/** How much the heaviest rain dims what is behind it, per block: about 150 blocks of visibility. */
+	private static final float RAIN_EXTINCTION = 0.007F;
+	/** What a build of one level produced. */
+	private record Built(CloudMesher.Mesh mesh, RainShafts.Faces rain) {
+	}
 	private static final int USAGE_UBO = 2 | 128;
 	private static final int USAGE_TEXEL = 2 | 256;
 	private static final double REBUILD_DRIFT_BLOCKS = 48.0;
 	/** The sun's direction is baked into the mesh (self-shadowing); rebuild when it moves this much. */
 	private static final double LIGHT_STEP_DEGREES = 2.0;
 	private static final double EVOLUTION_STEP_SECONDS = FlowGrid.STEP_SECONDS;
+	/** Testing aid: false makes each shape step pop in at once, as before the morph. */
+	public static boolean shapeMorph = true;
 	/** Newly loaded terrain eases its effect in over this long, so clouds never pop. */
 	private static final long TERRAIN_FADE_IN_MILLIS = 20_000L;
 	private static final int INSIDE_BYTES = 6 * 27 * CloudMesher.BYTES_PER_FACE;
@@ -539,12 +547,20 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		@Nullable MappableRingBuffer meshBuffer;
 		@Nullable MappableRingBuffer insideBuffer;
 		CloudMesher.@Nullable Mesh mesh;
-		@Nullable CompletableFuture<CloudMesher.Mesh> pending;
+		@Nullable CompletableFuture<Built> pending;
+		/** Curtains of rain under this level, seen from afar (low clouds and giant storms only). */
+		RainShafts.Faces rain = RainShafts.Faces.EMPTY;
+		@Nullable MappableRingBuffer rainBuffer;
+		@Nullable MappableRingBuffer rainUbo;
+		int rainFaces;
 		int pendingRevision = -1;
 		int builtRevision = -1;
 		int meshFaces;
 		int insideFaces;
 		CloudMesher.@Nullable Mesh insideMesh;
+		/** The mesh of the previous shape step: the current one fades from it to its own shape. */
+		CloudMesher.@Nullable Mesh fadeFrom;
+		String morphInfo = "";
 		int insideX = Integer.MIN_VALUE;
 		int insideY = Integer.MIN_VALUE;
 		int insideZ = Integer.MIN_VALUE;
@@ -576,7 +592,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			int innerRadius = this.far ? Math.max(0, (int) Math.floor((double) nearBlocks / shape.cellWidth())) : 0;
 
 			if (this.pending != null && this.pending.isDone()) {
-				CompletableFuture<CloudMesher.Mesh> done = this.pending;
+				CompletableFuture<Built> done = this.pending;
 				this.pending = null;
 				this.upload(done.join());
 			}
@@ -599,14 +615,18 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				// Where cloud space sat over the world when this mesh's wind step began.
 				double windOffsetX = Math.cos(windAngle) * speed * shape.windTime();
 				double windOffsetZ = Math.sin(windAngle) * speed * shape.windTime();
+				CloudMesher.Mesh fadeFrom = this.fadeBase(current, shape);
+				this.morphInfo = fadeFrom == null ? "none" : String.format(Locale.ROOT, "from t%.0f c%d,%d to t%.0f c%d,%d", fadeFrom.shape().windTime(), fadeFrom.centerX(), fadeFrom.centerZ(), shape.windTime(), camCellX, camCellZ);
+				boolean withRain = config.distantRain && (this.kind == CloudKind.CUMULUS || this.kind == CloudKind.CUMULONIMBUS);
 				this.pending = CompletableFuture.supplyAsync(() -> {
 					long start = System.nanoTime();
 					TerrainContext terrain = terrainGrid.isEmpty()
 						? null
 						: TerrainContext.create(terrainGrid, windOffsetX, windOffsetZ, base, shape.thickness());
-					CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius, innerRadius, terrain);
+					CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius, innerRadius, terrain, fadeFrom);
+					RainShafts.Faces rain = withRain ? RainShafts.build(built, this.kind == CloudKind.CUMULONIMBUS) : RainShafts.Faces.EMPTY;
 					this.lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
-					return built;
+					return new Built(built, rain);
 				}, NimbusCloudRenderer.this.worker);
 				this.pendingRevision = revision;
 			}
@@ -655,9 +675,36 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			if (this.meshFaces > 0 || this.insideFaces > 0) {
 				this.writeUniforms(config, color, light, current, cloudSpaceX, cloudSpaceZ, (float) (base - cameraPos.y), sinceBuild, flowX, flowZ);
 			}
+
+			if (this.rainFaces > 0) {
+				this.writeRainUniforms(config, color, light, current, cloudSpaceX, cloudSpaceZ, (float) (base - cameraPos.y), cameraPos.y, sinceBuild);
+			}
 		}
 
-		private void upload(CloudMesher.Mesh built) {
+		/**
+		 * The mesh of the step before the shape being built: the current mesh when the new one starts a
+		 * new step, the one before it when only the camera moved. Null when they cannot be compared.
+		 */
+		private CloudMesher.@Nullable Mesh fadeBase(CloudMesher.@Nullable Mesh current, CloudShape shape) {
+			CloudMesher.Mesh base = current != null && current.shape().windTime() < shape.windTime() ? current : this.fadeFrom;
+			if (base == null || !shapeMorph) {
+				return null;
+			}
+
+			CloudShape old = base.shape();
+			double gap = shape.windTime() - old.windTime();
+			boolean comparable = old.cellWidth() == shape.cellWidth() && old.cellHeight() == shape.cellHeight() && old.kind() == shape.kind()
+				&& gap > 0.0 && gap <= EVOLUTION_STEP_SECONDS + 0.5;
+			return comparable ? base : null;
+		}
+
+		private void upload(Built result) {
+			CloudMesher.Mesh built = result.mesh();
+			if (this.mesh != null && built.shape().windTime() > this.mesh.shape().windTime()) {
+				this.fadeFrom = this.mesh;
+			}
+
+			this.uploadRain(result.rain());
 			int bytes = built.byteLength();
 			if (this.meshBuffer == null || this.meshBuffer.size() < bytes) {
 				if (this.meshBuffer != null) {
@@ -679,6 +726,72 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			this.meshFaces = built.faceCount();
 			this.builtRevision = this.pendingRevision;
 			this.insideMesh = null;
+		}
+
+		private void uploadRain(RainShafts.Faces rain) {
+			this.rain = rain;
+			this.rainFaces = rain.count();
+			int bytes = rain.byteLength();
+			if (bytes == 0) {
+				return;
+			}
+
+			if (this.rainBuffer == null || this.rainBuffer.size() < bytes) {
+				if (this.rainBuffer != null) {
+					this.rainBuffer.close();
+				}
+
+				this.rainBuffer = new MappableRingBuffer(() -> "Nimbus rain shafts", USAGE_TEXEL, Math.max(16 * 1024, (int) (bytes * 1.25)));
+			}
+
+			this.rainBuffer.rotate();
+			try (GpuBufferSlice.MappedView view = this.rainBuffer.currentBuffer().map(false, true)) {
+				view.data().put(rain.data(), 0, bytes);
+			}
+		}
+
+		private void writeRainUniforms(
+			NimbusConfig config, int color, LightState light, CloudMesher.Mesh current, double cloudSpaceX, double cloudSpaceZ, float relativeBottom,
+			double cameraY, float sinceBuild
+		) {
+			CloudShape shape = current.shape();
+			if (this.rainUbo == null) {
+				this.rainUbo = new MappableRingBuffer(() -> "Nimbus rain UBO", USAGE_UBO, UBO_SIZE);
+			}
+
+			// Rain reaches the ground; beyond the loaded world the sea level stands in for it.
+			Minecraft minecraft = Minecraft.getInstance();
+			double ground = Math.min(minecraft.level == null ? 63 : minecraft.level.getSeaLevel(), cameraY) - 8.0;
+			double windAngle = Math.toRadians(config.windDirection);
+			double slant = 0.1 + 0.08 * Math.min(1.0, config.windSpeed / 3.0);
+			float seconds = (float) ((System.nanoTime() / 1.0E9) % 3600.0);
+			try (GpuBufferSlice.MappedView view = this.rainUbo.currentBuffer().map(false, true)) {
+				Std140Builder.intoBuffer(view.data())
+					.putVec4(ARGB.vector4fFromARGB32(color))
+					.putVec4(
+						(float) (current.centerX() * (double) shape.cellWidth() - cloudSpaceX),
+						relativeBottom,
+						(float) (current.centerZ() * (double) shape.cellWidth() - cloudSpaceZ),
+						(float) (ground - cameraY)
+					)
+					.putVec4(shape.cellWidth(), shape.cellHeight(), shape.cellWidth(), this.rain.sliceBlocks())
+					.putVec4(light.dirX(), light.dirY(), light.dirZ(), light.strength())
+					.putVec4(light.sunset())
+					.putVec4(light.tint().x(), light.tint().y(), light.tint().z(), this.fadesOut ? (float) current.radius() * shape.cellWidth() : 0.0F)
+					.putIVec4(current.flow() == null ? 0 : current.flow().origin(), FlowGrid.SPACING, current.flow() == null ? 0 : current.flow().side(), this.rain.flowOffset())
+					.putVec4(sinceBuild, seconds, (float) (Math.cos(windAngle) * slant), (float) (Math.sin(windAngle) * slant))
+					.putVec4((float) config.opacity, this.hazeBlocks, this.vanillaRange, RAIN_EXTINCTION);
+			}
+		}
+
+		boolean hasRainToDraw() {
+			return this.rainFaces > 0 && this.rainBuffer != null && this.rainUbo != null && this.mesh != null;
+		}
+
+		void drawRain(RenderPass renderPass) {
+			renderPass.setUniform("CloudInfo", this.rainUbo.currentBuffer());
+			renderPass.setUniform("CloudFaces", this.rainBuffer.currentBuffer());
+			renderPass.drawIndexed(6 * this.rainFaces, 1, 0, 0, 0);
 		}
 
 		private void updateInsideFaces(CloudMesher.Mesh current, int camX, int camY, int camZ) {
@@ -759,7 +872,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		boolean holdsResources() {
-			return this.ubo != null || this.meshBuffer != null || this.insideBuffer != null || this.mesh != null || this.pending != null;
+			return this.ubo != null || this.meshBuffer != null || this.insideBuffer != null || this.mesh != null || this.pending != null
+				|| this.rainBuffer != null || this.rainUbo != null;
 		}
 
 		void release() {
@@ -784,10 +898,23 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				this.insideBuffer = null;
 			}
 
+			if (this.rainBuffer != null) {
+				this.rainBuffer.close();
+				this.rainBuffer = null;
+			}
+
+			if (this.rainUbo != null) {
+				this.rainUbo.close();
+				this.rainUbo = null;
+			}
+
 			this.mesh = null;
+			this.fadeFrom = null;
 			this.insideMesh = null;
 			this.meshFaces = 0;
 			this.insideFaces = 0;
+			this.rain = RainShafts.Faces.EMPTY;
+			this.rainFaces = 0;
 		}
 
 		/** Mesh column under a world position, as {x, z} relative to the mesh centre; null without a mesh. */
@@ -844,8 +971,18 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 		String describe() {
 			CloudMesher.Mesh m = this.mesh;
-			return this.kind.name().toLowerCase(Locale.ROOT) + (this.far ? "_far" : "") + ":" + this.meshFaces + (this.pending != null ? "*" : "")
-				+ (m == null ? "" : "/" + this.lastBuildMillis + "ms" + (this.far ? "@" + m.radius() * m.shape().cellWidth() + "b" : ""));
+			return this.kind.name().toLowerCase(Locale.ROOT) + (this.far ? "_far" : "") + ":" + this.meshFaces + (this.rainFaces > 0 ? "+rain" + this.rainFaces : "") + (this.pending != null ? "*" : "")
+				+ (m == null ? "" : "/" + this.lastBuildMillis + "ms" + (this.far ? "@" + m.radius() * m.shape().cellWidth() + "b" : ""))
+				+ (m == null || this.kind != CloudKind.CUMULUS || this.far ? "" : " morph[" + this.morphInfo + " " + morphCounts(m) + "]");
+		}
+
+		private static String morphCounts(CloudMesher.Mesh m) {
+			int[] counts = new int[4];
+			for (int f = 0; f < m.faceCount(); f++) {
+				counts[(m.faces()[f * CloudMesher.BYTES_PER_FACE + 5] >> 5) & 3]++;
+			}
+
+			return "appear=" + counts[1] + " vanish=" + counts[2] + " t" + (long) m.shape().windTime() + " c" + m.centerX() + "," + m.centerZ();
 		}
 	}
 
@@ -916,7 +1053,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		if (this.hasSomethingToDraw()) {
 			renderPass.pushDebugGroup(() -> "Nimbus Clouds");
 			RenderSystem.bindDefaultUniforms(renderPass);
-			this.draw(renderPass, NimbusPipelines.CLOUDS);
+			this.draw(renderPass, NimbusPipelines.CLOUDS, NimbusPipelines.RAIN_SHAFTS);
 			renderPass.popDebugGroup();
 		}
 	}
@@ -935,11 +1072,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				renderPass.draw(3, 1, 0, 0);
 			}
 
-			this.draw(renderPass, pipeline);
+			this.draw(renderPass, pipeline, NimbusPipelines.OIT_RAIN_SHAFTS.getPipeline(stage));
 		}
 	}
 
-	private void draw(RenderPass renderPass, RenderPipeline pipeline) {
+	private void draw(RenderPass renderPass, RenderPipeline pipeline, RenderPipeline rainPipeline) {
 		GpuBufferSlice dynamicTransforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy());
 		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
 		renderPass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
@@ -949,6 +1086,20 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		for (Layer layer : this.drawOrder) {
 			if (layer.hasSomethingToDraw()) {
 				layer.draw(renderPass);
+			}
+		}
+
+		// Rain under the clouds, after them: it does not hide what is behind it from the depth test.
+		boolean rainPipelineSet = false;
+		for (Layer layer : this.layers) {
+			if (layer.hasRainToDraw()) {
+				if (!rainPipelineSet) {
+					renderPass.setPipeline(RenderSystem.getCompiledPipeline(rainPipeline));
+					renderPass.setUniform("DynamicTransforms", dynamicTransforms);
+					rainPipelineSet = true;
+				}
+
+				layer.drawRain(renderPass);
 			}
 		}
 	}

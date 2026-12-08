@@ -35,6 +35,11 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
   | ![](docs/screenshots/far_clouds.png) | ![](docs/screenshots/far_clouds_off.png) |
 - **Sombra das nuvens na luz:** quando uma nuvem passa na frente do sol (ou da lua), a luz do céu escurece aos poucos, com borda suave. É só visual: o nível de luz do jogo (geração de mobs, plantas) não muda.
 - **Clima localizado:** com o tempo limpo, chove embaixo das células de tempestade e das torres mais altas, e só ali (chuva, respingos e som). Quando o servidor faz chover, chove em todo lugar como no vanilla. Em qualquer caso a chuva começa na base das nuvens: acima delas não chove. É tudo no cliente, então funciona em qualquer servidor e não muda o mundo (plantações, caldeirões, mobs).
+- **Chuva vista de longe:** embaixo das tempestades e dos cumulonimbos pendem cortinas de chuva cinzentas, com estrias, levemente inclinadas pelo vento. Elas ficam mais densas no meio da área de chuva e se desfazem nas bordas, clareiam olhando na direção do sol e somem na névoa do horizonte junto com as nuvens. Perto do jogador quem assume é a chuva do próprio jogo.
+
+  | Chuva distante ligada | Desligada | Ao entardecer |
+  |---|---|---|
+  | ![](docs/screenshots/distant_rain.png) | ![](docs/screenshots/distant_rain_off.png) | ![](docs/screenshots/distant_rain_sunset.png) |
 
   ![](docs/screenshots/local_rain.png)
 - **Células de tempestade:** torres altas e escuras que andam com o vento. Com chuva há mais cobertura, e com trovoada há mais tempestades.
@@ -94,6 +99,7 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Nuvens altas (cirros) | 40% | Cobertura dos cirros; diminui com chuva. 0 desliga |
 | Nuvens estratosféricas | ligado | Nuvens nacaradas raras, bem no alto |
 | Cumulonimbos gigantes | ligado | Torres de tempestade de quase 1 km com bigorna, visíveis de longe |
+| Chuva visível de longe | ligado | Cortinas de chuva sob tempestades distantes |
 
 ## Compilar
 

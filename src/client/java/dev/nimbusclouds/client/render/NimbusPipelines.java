@@ -2,6 +2,7 @@ package dev.nimbusclouds.client.render;
 
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
@@ -34,6 +35,37 @@ public final class NimbusPipelines {
 		.withBindGroupLayout(BindGroupLayouts.FOG)
 		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
 		.buildSnippet();
+
+	private static final Identifier RAIN_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/rain_shafts");
+
+	/** Curtains of rain: seen from both sides, and they write no depth (the rain behind still shows). */
+	private static final RenderPipeline.Snippet RAIN_SNIPPET = RenderPipeline.builder(RenderPipelines.MATRICES_FOG_SNIPPET)
+		.withVertexShader(RAIN_SHADER)
+		.withFragmentShader(RAIN_SHADER)
+		.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+		.withPrimitiveTopology(PrimitiveTopology.QUADS)
+		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
+		.withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
+		.withCull(false)
+		.buildSnippet();
+
+	private static final RenderPipeline.Snippet OIT_RAIN_SNIPPET = RenderPipeline.builder()
+		.withVertexShader(RAIN_SHADER)
+		.withFragmentShader(RAIN_SHADER)
+		.withPrimitiveTopology(PrimitiveTopology.QUADS)
+		.withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+		.withBindGroupLayout(BindGroupLayouts.FOG)
+		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
+		.withCull(false)
+		.buildSnippet();
+
+	public static final RenderPipeline RAIN_SHAFTS = RenderPipelines.register(
+		RenderPipeline.builder(RAIN_SNIPPET).withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/rain_shafts")).build()
+	);
+
+	public static final OitPipelineSet OIT_RAIN_SHAFTS = RenderPipelines.register(
+		OitPipelineSet.builder("nimbusclouds_rain_shafts", RenderPipeline.builder(OIT_RAIN_SNIPPET)).build()
+	);
 
 	public static final RenderPipeline CLOUDS = RenderPipelines.register(
 		RenderPipeline.builder(SNIPPET).withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds")).build()

@@ -1,0 +1,108 @@
+#version 330
+#extension GL_ARB_separate_shader_objects : require
+
+#include <minecraft:fog.glsl>
+#include <minecraft:dynamictransforms.glsl>
+#include <minecraft:projection.glsl>
+
+// Curtains of rain under the clouds, seen from afar (see RainShafts). Face layout, 8 bytes:
+//   0-1: x (int16)   2-3: z (int16)   4: cloud base layer   5: dir | rain (1..3) << 3
+//   6: distance to the edge of the rain, in columns
+layout(std140) uniform CloudInfo {
+    vec4 CloudColor;   // vanilla cloud colour (time of day, rain)
+    vec4 Origin;       // xyz: mesh origin relative to the camera, w: height of the ground below the rain, relative to the camera
+    vec4 CellSize;     // xyz: voxel size in blocks, w: spacing of the slices through the rain, in blocks
+    vec4 LightDir;     // xyz: direction to the sun (or moon), w: strength
+    vec4 SunsetColor;  // rgb: sunrise/sunset colour, w: amount
+    vec4 SkyTint;      // rgb: hue of the sky, w: where this mesh fades out, in blocks (0 = it does not)
+    ivec4 FlowGrid;    // local wind grid, as for the clouds
+    vec4 FlowTime;     // x: seconds since the mesh was built, y: seconds (animation), zw: slant of the rain, blocks sideways per block of fall
+    vec4 RainStyle;    // x: opacity, y: distance over which haze builds up, z: vanilla cloud range, w: extinction of the heaviest rain, per block
+};
+
+uniform isamplerBuffer CloudFaces;
+
+layout(location = 0) out vec3 relativePos;
+layout(location = 1) out vec4 vertexColor;
+layout(location = 2) out vec3 rainCoord;
+layout(location = 3) out vec2 faceNormal;
+
+const int packedX = 0xF03CC3;
+const int packedY = 0x6666F0;
+const int packedZ = 0xC3F066;
+
+vec3 corner(int index) {
+    return vec3(float((packedX >> index) & 1), float((packedY >> index) & 1), float((packedZ >> index) & 1));
+}
+
+int fetchByte(int index) {
+    return texelFetch(CloudFaces, index).r;
+}
+
+vec2 flowNode(ivec2 n) {
+    int b = FlowGrid.w + (n.y * FlowGrid.z + n.x) * 2;
+    return vec2(float(fetchByte(b)), float(fetchByte(b + 1))) / 16.0;
+}
+
+vec2 flowAt(vec2 cell) {
+    if (FlowGrid.z < 2) {
+        return vec2(0.0);
+    }
+
+    vec2 g = (cell - float(FlowGrid.x)) / float(FlowGrid.y);
+    ivec2 i = clamp(ivec2(floor(g)), ivec2(0), ivec2(FlowGrid.z - 2));
+    vec2 f = clamp(g - vec2(i), 0.0, 1.0);
+    vec2 a = mix(flowNode(i), flowNode(i + ivec2(1, 0)), f.x);
+    vec2 b = mix(flowNode(i + ivec2(0, 1)), flowNode(i + ivec2(1, 1)), f.x);
+    return mix(a, b, f.y);
+}
+
+void main() {
+    int quadVertex = gl_VertexIndex % 4;
+    int base = (gl_VertexIndex / 4) * 8;
+
+    int cellX = (fetchByte(base) & 255) | (fetchByte(base + 1) << 8);
+    int cellZ = (fetchByte(base + 2) & 255) | (fetchByte(base + 3) << 8);
+    int cellY = fetchByte(base + 4) & 63;
+    int dirAndRain = fetchByte(base + 5);
+    int direction = dirAndRain & 7;
+    float rain = float((dirAndRain >> 3) & 3) / 3.0;
+    float edge = (float(fetchByte(base + 6) & 255) + 0.5) * CellSize.x;
+
+    vec3 c = corner(direction * 4 + quadVertex);
+    vec2 cell = vec2(cellX, cellZ) + c.xz;
+    // From a little inside the cloud base (no seam under it) down to the ground.
+    float top = Origin.y + (float(cellY) + 1.0) * CellSize.y;
+    float bottom = min(Origin.w, top - 8.0);
+    bool upper = c.y > 0.5;
+    vec3 pos;
+    pos.xz = cell * CellSize.xz + Origin.xz + flowAt(cell) * FlowTime.x;
+    pos.y = upper ? top : bottom;
+    // The wind carries the falling rain downwind: the curtain leans.
+    if (!upper) {
+        pos.xz += FlowTime.zw * (top - bottom);
+    }
+
+    gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
+    relativePos = pos;
+
+    // Along the curtain, in blocks (parallel slices get different streaks), and depth below the base.
+    faceNormal = direction == 2 ? vec2(0.0, -1.0) : direction == 3 ? vec2(0.0, 1.0) : direction == 4 ? vec2(-1.0, 0.0) : vec2(1.0, 0.0);
+    bool alongX = direction < 4;
+    float along = (alongX ? cell.x : cell.y) * CellSize.x + (alongX ? float(cellZ) : float(cellX)) * 7.31 + float(direction) * 19.7;
+    rainCoord = vec3(along, upper ? 0.0 : top - bottom, top - bottom);
+    // Rain thins out towards the edges of the raining area instead of ending at a wall.
+    rain *= mix(0.12, 1.0, smoothstep(0.0, 160.0, edge));
+
+    // Rain is lit like the shaded underside of the cloud it falls from. Looking towards the sun, the
+    // drops scatter its light forward and the curtain shines.
+    vec3 shadow = mix(vec3(1.0), SkyTint.rgb, 0.85) * 0.74;
+    vec3 lightColor = mix(vec3(1.0, 0.99, 0.96), SunsetColor.rgb * 1.35, clamp(SunsetColor.w * 1.2, 0.0, 1.0));
+    float forward = pow(max(dot(normalize(pos), LightDir.xyz), 0.0), 5.0);
+    float lit = clamp((0.2 + 0.65 * forward) * LightDir.w, 0.0, 1.0);
+    vec3 color = mix(shadow, lightColor, lit);
+    color = mix(color, color * mix(vec3(1.0), SunsetColor.rgb * 1.2, 0.4), SunsetColor.w);
+    // Heavy rain is darker: it falls from deep, dark storm clouds.
+    color *= mix(1.0, 0.72, rain);
+    vertexColor = vec4(clamp(color * CloudColor.rgb, 0.0, 1.0), rain);
+}

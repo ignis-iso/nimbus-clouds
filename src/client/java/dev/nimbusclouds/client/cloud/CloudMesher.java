@@ -35,6 +35,9 @@ public final class CloudMesher {
 	private static final int[] DIR_Y = {-1, 1, 0, 0, 0, 0};
 	private static final int[] DIR_Z = {0, 0, -1, 1, 0, 0};
 	private static final int SUN_STEPS = 14;
+	/** Face flags (bits 5-6 of the direction byte): voxels fading in or out over one shape step. */
+	private static final int APPEARING = 1 << 5;
+	private static final int VANISHING = 2 << 5;
 	private static final int CHUNK = 2048;
 
 	/** Leaves cores for the game itself; the mesher is background work. */
@@ -68,6 +71,12 @@ public final class CloudMesher {
 			int x = dx + this.radius + 1;
 			int z = dz + this.radius + 1;
 			return x < 0 || z < 0 || x >= size || z >= size ? 0 : this.storms[x + z * size];
+		}
+
+		/** Whether this mesh sampled a column (relative to its centre): inside its circle and outside its hole. */
+		public boolean covers(int dx, int dz) {
+			int d2 = dx * dx + dz * dz;
+			return d2 <= this.radius * this.radius && d2 >= this.innerRadius * this.innerRadius;
 		}
 
 		/** The filled layers of a column, relative to the mesh centre (0 outside the mesh). */
@@ -111,6 +120,8 @@ public final class CloudMesher {
 		final int offset;
 		final long[] masks;
 		final byte[] storms;
+		/** The previous shape step's voxels, moved to where the wind has carried them; null: no fade. */
+		long[] previous;
 
 		Grid(int radius) {
 			this.radius = radius;
@@ -151,6 +162,16 @@ public final class CloudMesher {
 	 *                    leaves a hole where the detailed one is
 	 */
 	public static Mesh build(CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, TerrainContext terrain) {
+		return build(shape, centerX, centerZ, radius, innerRadius, terrain, null);
+	}
+
+	/**
+	 * @param fadeFrom the mesh of the previous shape step, or null: voxels that the new shape adds fade
+	 *                 in over the step and those it takes away fade out, instead of popping
+	 */
+	public static Mesh build(
+		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, TerrainContext terrain, Mesh fadeFrom
+	) {
 		final int r = Math.max(1, Math.min(MAX_RADIUS, radius));
 		final int inner = Math.max(0, Math.min(r - 1, innerRadius));
 		// Columns just inside the hole are still sampled: the faces at its edge need their neighbours.
@@ -172,6 +193,26 @@ public final class CloudMesher {
 				}
 			}
 		})).join();
+
+		if (fadeFrom != null) {
+			grid.previous = previousVoxels(grid, fadeFrom, shape, centerX, centerZ, r, skip2);
+			long[] near = new long[3];
+			long[] all = new long[3];
+			for (int dz = -r; dz <= r; dz++) {
+				for (int dx = -r; dx <= r; dx++) {
+					int i = grid.index(dx, dz);
+					long m = grid.masks[i], p = grid.previous[i];
+					long[] t = dx * dx + dz * dz < 625 ? near : null;
+					for (long[] a : t == null ? new long[][]{all} : new long[][]{all, near}) {
+						a[0] += Long.bitCount(m & p);
+						a[1] += Long.bitCount(m & ~p);
+						a[2] += Long.bitCount(p & ~m);
+					}
+				}
+			}
+			if (shape.kind() == CloudKind.CUMULUS && inner == 0) lastMorphStats = "voxels stable/appear/vanish all=" + all[0] + "/" + all[1] + "/" + all[2] + " near=" + near[0] + "/" + near[1] + "/" + near[2]
+				+ " oldNear=" + countNear(fadeFrom, centerX - fadeFrom.centerX(), centerZ - fadeFrom.centerZ()) + " newNear=" + countNear(grid.masks, grid, 0);
+		}
 
 		// Sunlight marches through the voxel grid in voxel units, so scale the vertical step.
 		float lx = shape.lightX();
@@ -221,32 +262,124 @@ public final class CloudMesher {
 		return new Mesh(shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks, grid.storms);
 	}
 
+	/**
+	 * The previous step's voxels for each column of the new grid. Over a step the local wind carries
+	 * each voxel from column c - v * step to c (the new mesh starts where the old one ended), so the
+	 * old column is looked up upstream. Columns the old mesh did not cover count as unchanged.
+	 */
+	public static volatile String lastMorphStats = "";
+
+	private static long countNear(Mesh m, int ox, int oz) {
+		long n = 0;
+		for (int dz = -25; dz <= 25; dz++) for (int dx = -25; dx <= 25; dx++) if (dx * dx + dz * dz < 625) n += Long.bitCount(m.column(ox + dx, oz + dz));
+		return n;
+	}
+
+	private static long countNear(long[] masks, Grid grid, int unused) {
+		long n = 0;
+		for (int dz = -25; dz <= 25; dz++) for (int dx = -25; dx <= 25; dx++) if (dx * dx + dz * dz < 625) n += Long.bitCount(masks[grid.index(dx, dz)]);
+		return n;
+	}
+
+	private static long[] previousVoxels(Grid grid, Mesh old, CloudShape shape, int centerX, int centerZ, int r, int skip2) {
+		long[] previous = new long[grid.masks.length];
+		double cellsPerStep = FlowGrid.STEP_SECONDS / shape.cellWidth();
+		int r2 = (r + 1) * (r + 1);
+		POOL.submit(() -> IntStream.rangeClosed(-r - 1, r + 1).parallel().forEach(dz -> {
+			double[] sample = new double[5];
+			for (int dx = -r - 1; dx <= r + 1; dx++) {
+				int d2 = dx * dx + dz * dz;
+				if (d2 > r2 || d2 < skip2) {
+					continue;
+				}
+
+				int i = grid.index(dx, dz);
+				int ox = centerX + dx - old.centerX();
+				int oz = centerZ + dz - old.centerZ();
+				if (old.flow() != null) {
+					old.flow().sample(ox + 0.5, oz + 0.5, sample);
+					ox -= (int) Math.round(sample[2] * cellsPerStep);
+					oz -= (int) Math.round(sample[3] * cellsPerStep);
+				}
+
+				previous[i] = old.covers(ox, oz) ? old.column(ox, oz) : grid.masks[i];
+			}
+		})).join();
+		return previous;
+	}
+
 	private static void emitColumn(Grid grid, FaceWriter out, int dx, int dz, float[] light) {
 		int i = grid.index(dx, dz);
 		long m = grid.masks[i];
-		if (m == 0L) {
+		long p = grid.previous == null ? m : grid.previous[i];
+		if ((m | p) == 0L) {
 			return;
 		}
 
 		int storm = grid.storms[i];
 		long[] masks = grid.masks;
 		int size = grid.size;
-		emit(grid, out, m, m & ~(m >>> 1), dx, dz, DIR_UP, storm, light);
-		emit(grid, out, m, m & ~(m << 1), dx, dz, DIR_DOWN, storm, light);
-		emit(grid, out, m, m & ~masks[i - size], dx, dz, DIR_NORTH, storm, light);
-		emit(grid, out, m, m & ~masks[i + size], dx, dz, DIR_SOUTH, storm, light);
-		emit(grid, out, m, m & ~masks[i - 1], dx, dz, DIR_WEST, storm, light);
-		emit(grid, out, m, m & ~masks[i + 1], dx, dz, DIR_EAST, storm, light);
+		if (m == p && grid.previous == null) {
+			emit(grid, out, m, m & ~(m >>> 1), dx, dz, DIR_UP, storm, light);
+			emit(grid, out, m, m & ~(m << 1), dx, dz, DIR_DOWN, storm, light);
+			emit(grid, out, m, m & ~masks[i - size], dx, dz, DIR_NORTH, storm, light);
+			emit(grid, out, m, m & ~masks[i + size], dx, dz, DIR_SOUTH, storm, light);
+			emit(grid, out, m, m & ~masks[i - 1], dx, dz, DIR_WEST, storm, light);
+			emit(grid, out, m, m & ~masks[i + 1], dx, dz, DIR_EAST, storm, light);
+			return;
+		}
+
+		// Voxels in both steps are solid; new ones fade in, removed ones fade out. Each set shows the
+		// outside of its own shape (a solid voxel also towards fading neighbours), so where a column
+		// shifts by one cell, the fading ones never leave a hole through the cloud.
+		long[] previous = grid.previous;
+		long stable = m & p;
+		long appearing = m & ~p;
+		long vanishing = p & ~m;
+		int[] neighbours = {i - size, i + size, i - 1, i + 1};
+		int[] dirs = {DIR_NORTH, DIR_SOUTH, DIR_WEST, DIR_EAST};
+		int stormBits = storm << 3;
+		if (stable != 0L) {
+			emitFlagged(grid, out, m, stable & ~(stable >>> 1), dx, dz, DIR_UP, stormBits, light);
+			emitFlagged(grid, out, m, stable & ~(stable << 1), dx, dz, DIR_DOWN, stormBits, light);
+			for (int k = 0; k < 4; k++) {
+				int n = neighbours[k];
+				emitFlagged(grid, out, m, stable & ~(masks[n] & previous[n]), dx, dz, dirs[k], stormBits, light);
+			}
+		}
+
+		if (appearing != 0L) {
+			int flags = stormBits | APPEARING;
+			emitFlagged(grid, out, m, appearing & ~(m >>> 1), dx, dz, DIR_UP, flags, light);
+			emitFlagged(grid, out, m, appearing & ~(m << 1), dx, dz, DIR_DOWN, flags, light);
+			for (int k = 0; k < 4; k++) {
+				emitFlagged(grid, out, m, appearing & ~masks[neighbours[k]], dx, dz, dirs[k], flags, light);
+			}
+		}
+
+		if (vanishing != 0L) {
+			int flags = stormBits | VANISHING;
+			emitFlagged(grid, out, m, vanishing & ~(p >>> 1), dx, dz, DIR_UP, flags, light);
+			emitFlagged(grid, out, m, vanishing & ~(p << 1), dx, dz, DIR_DOWN, flags, light);
+			for (int k = 0; k < 4; k++) {
+				emitFlagged(grid, out, m, vanishing & ~previous[neighbours[k]], dx, dz, dirs[k], flags, light);
+			}
+		}
 	}
 
 	private static void emit(Grid grid, FaceWriter out, long column, long faces, int dx, int dz, int dir, int storm, float[] light) {
+		emitFlagged(grid, out, column, faces, dx, dz, dir, storm << 3, light);
+	}
+
+	/** @param flags storm level (bits 3-4) and fade flags (bits 5-6), already in place */
+	private static void emitFlagged(Grid grid, FaceWriter out, long column, long faces, int dx, int dz, int dir, int flags, float[] light) {
 		while (faces != 0L) {
 			int y = Long.numberOfTrailingZeros(faces);
 			faces &= faces - 1L;
 			int sky = Math.min(15, Long.bitCount(column >>> (y + 1)));
 			int ao = ambientOcclusion(grid, dx, y, dz, dir);
 			int sun = sunlight(grid, dx, y, dz, dir, light);
-			out.put(dx, y, dz, 0, dir | storm << 3, ao | sky << 4, sun);
+			out.put(dx, y, dz, 0, dir | flags, ao | sky << 4, sun);
 		}
 	}
 

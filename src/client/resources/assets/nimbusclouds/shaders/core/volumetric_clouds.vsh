@@ -6,7 +6,7 @@
 #include <minecraft:projection.glsl>
 
 // Face layout, 8 signed bytes per face (see CloudMesher):
-//   0-1: x (int16)   2-3: z (int16)   4: y | inside << 6   5: dir | storm << 3
+//   0-1: x (int16)   2-3: z (int16)   4: y | inside << 6   5: dir | storm << 3 | change << 5 (1 appearing, 2 vanishing)
 //   6: ao (0..8) | skyOcclusion << 4 (0..15)   7: sunlight (0..15)
 layout(std140) uniform CloudInfo {
     vec4 CloudColor;   // vanilla cloud colour (time of day, rain): overall brightness
@@ -92,6 +92,7 @@ void main() {
     bool inside = (yAndInside & 64) != 0;
     int direction = dirAndStorm & 7;
     float storm = float((dirAndStorm >> 3) & 3) / 3.0;
+    int change = (dirAndStorm >> 5) & 3;
     float ao = float(occlusion & 15) / 8.0;
     float skyOcclusion = float((occlusion >> 4) & 15) / 15.0;
     // Thin high clouds let the light through: their self-shadowing is mostly washed out.
@@ -149,6 +150,12 @@ void main() {
     color *= mix(vec3(1.0), vec3(0.40, 0.42, 0.48), storm);
 
     float alpha = clamp(CloudColor.a * 1.3, 0.0, 1.0) * CloudOffset.w;
+    // The shape changes in steps of 10 s (FlowGrid.STEP_SECONDS): over each step, the voxels the new
+    // shape adds fade in and those it takes away fade out, so the clouds morph instead of popping.
+    if (change != 0) {
+        float morph = clamp(FlowTime.x / 10.0, 0.0, 1.0);
+        alpha *= change == 1 ? morph : 1.0 - morph;
+    }
 
     // Nacreous clouds: pastel rainbow bands, faint by day, glowing around sunrise and sunset.
     if (LayerStyle.x > 0.0) {
