@@ -1,12 +1,9 @@
 package dev.nimbusclouds.client.mixin;
 
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.nimbusclouds.client.render.NimbusCloudRenderer;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.renderer.CloudRenderer;
-import net.minecraft.client.renderer.oit.OitRenderPassProvider;
-import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -15,8 +12,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Hands vanilla's cloud rendering over to {@link NimbusCloudRenderer}. Vanilla still decides
- * when clouds are drawn (cloud option, dimension, OIT or classic transparency); only what is
- * drawn changes. When the mod is switched off, vanilla clouds come back untouched.
+ * when and where clouds are drawn (cloud option, dimension, into their own target for improved
+ * transparency or straight into the frame); only what is drawn changes. When the mod is switched off, vanilla clouds come back untouched.
  */
 @Mixin(CloudRenderer.class)
 public abstract class CloudRendererMixin {
@@ -36,19 +33,6 @@ public abstract class CloudRendererMixin {
 			// With a shader pack the clouds are drawn later, over the pack's frame.
 			if (!NimbusCloudRenderer.overShaderPack()) {
 				NimbusCloudRenderer.INSTANCE.render(renderPass);
-			}
-
-			ci.cancel();
-		}
-	}
-
-	@Inject(method = "renderOit", at = @At("HEAD"), cancellable = true)
-	private void nimbusclouds$renderOit(
-		CloudStatus cloudStatus, OitStage stage, GpuTextureView mainDepthTextureView, OitRenderPassProvider.Parameters params, CallbackInfo ci
-	) {
-		if (NimbusCloudRenderer.active()) {
-			if (!NimbusCloudRenderer.overShaderPack()) {
-				NimbusCloudRenderer.INSTANCE.renderOit(stage, mainDepthTextureView, params);
 			}
 
 			ci.cancel();

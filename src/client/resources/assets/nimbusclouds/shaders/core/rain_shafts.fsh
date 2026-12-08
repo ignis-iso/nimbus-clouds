@@ -2,7 +2,6 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:fog.glsl>
-#include <minecraft:oit.glsl>
 
 layout(std140) uniform CloudInfo {
     vec4 CloudColor;
@@ -43,9 +42,7 @@ layout(location = 1) in vec4 vertexColor;
 layout(location = 2) in vec3 rainCoord;
 layout(location = 3) in vec2 faceNormal;
 
-#ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
-#endif
 
 float hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -62,13 +59,6 @@ float noise(vec2 p) {
     float c = hash(i + vec2(0.0, 1.0));
     float d = hash(i + vec2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-vec4 calculateFinalColor(vec4 color) {
-    #ifdef OIT_ACCUMULATE
-    color = sampleColorForAccumulation(color);
-    #endif
-    return color;
 }
 
 void main() {
@@ -110,18 +100,12 @@ void main() {
         hazeEnd = min(hazeEnd, FogCloudsEnd);
     }
 
-    #ifndef OIT_DEPTH_BOUNDS
     alpha *= 1.0 - smoothstep(fadeEnd * 0.75, fadeEnd, horizontal);
-    #endif
     // Far away the rain sinks into the haze of the horizon along with its cloud.
     float haze = smoothstep(hazeEnd * 0.12, hazeEnd, horizontal);
     alpha = clamp(alpha * RainStyle.x * (1.0 - 0.5 * haze), 0.0, 1.0);
     vec3 color = fogOff ? vertexColor.rgb : mix(vertexColor.rgb, FogColor.rgb, 0.8 * haze);
     vec4 result = vec4(color, alpha);
 
-    #ifdef OIT_ALPHA_ONLY
-    executeAlphaOnlyPhase(gl_FragCoord.z, result.a);
-    #else
-    fragColor = calculateFinalColor(result);
-    #endif
+    fragColor = result;
 }

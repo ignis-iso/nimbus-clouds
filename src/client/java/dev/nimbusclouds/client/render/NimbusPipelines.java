@@ -1,5 +1,6 @@
 package dev.nimbusclouds.client.render;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
@@ -7,16 +8,16 @@ import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import net.minecraft.client.renderer.BindGroupLayouts;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.oit.OitPipelineSet;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
 /**
- * Render pipelines for the volumetric clouds. They mirror vanilla's cloud pipelines (same
- * bind groups, blending and OIT stages) but use this mod's shaders and face format.
+ * Render pipelines for the volumetric clouds. They mirror vanilla's cloud pipelines (same bind
+ * groups and blending) but use this mod's shaders and face format. With improved transparency the
+ * game draws clouds into their own target and blends that into the frame itself, so no OIT
+ * variants are needed.
  */
 public final class NimbusPipelines {
 	private static final Identifier SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/volumetric_clouds");
@@ -36,16 +37,6 @@ public final class NimbusPipelines {
 		.withDepthStencilState(DepthStencilState.DEFAULT)
 		.buildSnippet();
 
-	private static final RenderPipeline.Snippet OIT_SNIPPET = RenderPipeline.builder()
-		.withVertexShader(SHADER)
-		.withFragmentShader(SHADER)
-		.withPrimitiveTopology(PrimitiveTopology.QUADS)
-		.withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
-		.withBindGroupLayout(BindGroupLayouts.FOG)
-		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
-		.withBindGroupLayout(TERRAIN)
-		.buildSnippet();
-
 	private static final Identifier RAIN_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/rain_shafts");
 
 	/** Curtains of rain: seen from both sides, and they write no depth (the rain behind still shows). */
@@ -60,47 +51,24 @@ public final class NimbusPipelines {
 		.withCull(false)
 		.buildSnippet();
 
-	private static final RenderPipeline.Snippet OIT_RAIN_SNIPPET = RenderPipeline.builder()
-		.withVertexShader(RAIN_SHADER)
-		.withFragmentShader(RAIN_SHADER)
-		.withPrimitiveTopology(PrimitiveTopology.QUADS)
-		.withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
-		.withBindGroupLayout(BindGroupLayouts.FOG)
-		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
-		.withBindGroupLayout(TERRAIN)
-		.withCull(false)
-		.buildSnippet();
+	public static final RenderPipeline RAIN_SHAFTS = RenderPipeline.builder(RAIN_SNIPPET)
+		.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/rain_shafts"))
+		.build();
 
-	public static final RenderPipeline RAIN_SHAFTS = RenderPipelines.register(
-		RenderPipeline.builder(RAIN_SNIPPET).withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/rain_shafts")).build()
-	);
-
-	public static final OitPipelineSet OIT_RAIN_SHAFTS = RenderPipelines.register(
-		OitPipelineSet.builder("nimbusclouds_rain_shafts", RenderPipeline.builder(OIT_RAIN_SNIPPET)).build()
-	);
-
-	public static final RenderPipeline CLOUDS = RenderPipelines.register(
-		RenderPipeline.builder(SNIPPET).withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds")).build()
-	);
+	public static final RenderPipeline CLOUDS = RenderPipeline.builder(SNIPPET)
+		.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds"))
+		.build();
 
 	/** Voxels fading in or out: drawn after the solid ones, depth-tested but not writing depth. */
-	public static final RenderPipeline FADING_CLOUDS = RenderPipelines.register(
-		RenderPipeline.builder(SNIPPET)
-			.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds_fading"))
-			.withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
-			.build()
-	);
-
-	public static final OitPipelineSet OIT_CLOUDS = RenderPipelines.register(
-		OitPipelineSet.builder("nimbusclouds_volumetric_clouds", RenderPipeline.builder(OIT_SNIPPET))
-			.withDepthBoundsModifier(depthBounds -> depthBounds.withDepthStencilState(DepthStencilState.DEFAULT))
-			.build()
-	);
+	public static final RenderPipeline FADING_CLOUDS = RenderPipeline.builder(SNIPPET)
+		.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds_fading"))
+		.withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
+		.build();
 
 	private NimbusPipelines() {
 	}
 
-	/** Forces class loading so the pipelines are registered before the game precompiles shaders. */
+	/** Forces class loading early. The game compiles each pipeline the first time a pass uses it. */
 	public static void init() {
 	}
 }

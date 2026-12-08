@@ -7,10 +7,7 @@ import com.mojang.logging.LogUtils;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
-import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.GpuSampler;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import dev.nimbusclouds.client.cloud.CloudKind;
 import dev.nimbusclouds.client.cloud.CloudMesher;
 import dev.nimbusclouds.client.cloud.CloudShape;
@@ -20,7 +17,6 @@ import dev.nimbusclouds.client.compat.DistantHorizonsCompat;
 import dev.nimbusclouds.client.compat.IrisCompat;
 import dev.nimbusclouds.client.compat.VoxyCompat;
 import dev.nimbusclouds.client.config.NimbusConfig;
-import dev.nimbusclouds.client.mixin.BiomeManagerAccessor;
 import dev.nimbusclouds.client.terrain.TerrainContext;
 import dev.nimbusclouds.client.terrain.TerrainGrid;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
@@ -37,9 +33,7 @@ import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.MappableRingBuffer;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.oit.OitRenderPassProvider;
-import net.minecraft.client.renderer.oit.OitStage;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.attribute.EnvironmentAttributeProbe;
@@ -210,7 +204,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 		try (RenderPass renderPass = RenderSystem.getDevice()
 				.createCommandEncoder()
-				.createRenderPass(() -> "Nimbus Clouds over shader pack", target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
+				.createRenderPass(() -> "Nimbus Clouds over shader pack", RenderPassLayouts.COLOR_DEPTH, target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
 			self.render(renderPass);
 		}
 	}
@@ -306,7 +300,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		double edge = cloudBottom + 0.5 * config.thickness - this.skyDrop(horizon);
 		this.skyDip = (float) Math.max(0.0, Math.min(0.35, (cameraPos.y - edge) / horizon));
 
-		long seed = ((BiomeManagerAccessor) level.getBiomeManager()).nimbusclouds$getBiomeZoomSeed();
+		long seed = worldSeed();
 		seed ^= level.dimension().identifier().hashCode() * 0x9E3779B97F4A7C15L;
 		int quads = 0;
 		for (Layer layer : this.layers) {
@@ -1148,28 +1142,29 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 	}
 
-	public void renderOit(final OitStage stage, final GpuTextureView mainDepthTextureView, final OitRenderPassProvider.Parameters params) {
-		if (!this.hasSomethingToDraw()) {
-			return;
+	/**
+	 * Seed of the clouds: the same for everyone in the same world. The client is no longer told the
+	 * (hashed) world seed, so: the world's own seed in single player, the server address otherwise.
+	 */
+	private static long worldSeed() {
+		Minecraft minecraft = Minecraft.getInstance();
+		var server = minecraft.getSingleplayerServer();
+		if (server != null) {
+			return server.overworld().getSeed() * 0x2545F4914F6CDD1DL;
 		}
 
-		GpuSampler nearestSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-		RenderPipeline pipeline = NimbusPipelines.OIT_CLOUDS.getPipeline(stage);
-		try (RenderPass renderPass = OitRenderPassProvider.createRenderPass(stage, () -> "Nimbus Clouds", params)) {
-			if (stage == OitStage.DEPTH_BOUNDS) {
-				renderPass.setPipeline(RenderSystem.getCompiledPipeline(RenderPipelines.BLIT_DEPTH_DURING_DEPTH_BOUNDS));
-				renderPass.setUniform("InSampler", mainDepthTextureView, nearestSampler);
-				renderPass.draw(3, 1, 0, 0);
-			}
-
-			this.draw(renderPass, pipeline, pipeline, NimbusPipelines.OIT_RAIN_SHAFTS.getPipeline(stage));
+		var data = minecraft.getCurrentServer();
+		if (data != null && data.ip != null) {
+			return data.ip.trim().toLowerCase(java.util.Locale.ROOT).hashCode() * 0x9E3779B97F4A7C15L + 0x632BE59BD9B4E019L;
 		}
+
+		return 0L;
 	}
 
 	private void draw(RenderPass renderPass, RenderPipeline pipeline, RenderPipeline fadingPipeline, RenderPipeline rainPipeline) {
 		GpuBufferSlice dynamicTransforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy());
 		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
-		renderPass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+		renderPass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, renderPass.activeSubpass()));
 		renderPass.setUniform("DynamicTransforms", dynamicTransforms);
 		renderPass.setUniform("CloudTerrain", this.terrainCut.buffer());
 		renderPass.setIndexBuffer(indices.getBuffer(), indices.type());
@@ -1185,7 +1180,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		for (Layer layer : this.drawOrder) {
 			if (layer.hasFadingToDraw()) {
 				if (!fadingPipelineSet) {
-					renderPass.setPipeline(RenderSystem.getCompiledPipeline(fadingPipeline));
+					renderPass.setPipeline(RenderSystem.getCompiledPipeline(fadingPipeline, renderPass.activeSubpass()));
 					renderPass.setUniform("DynamicTransforms", dynamicTransforms);
 					renderPass.setUniform("CloudTerrain", this.terrainCut.buffer());
 					fadingPipelineSet = true;
@@ -1200,7 +1195,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		for (Layer layer : this.layers) {
 			if (layer.hasRainToDraw()) {
 				if (!rainPipelineSet) {
-					renderPass.setPipeline(RenderSystem.getCompiledPipeline(rainPipeline));
+					renderPass.setPipeline(RenderSystem.getCompiledPipeline(rainPipeline, renderPass.activeSubpass()));
 					renderPass.setUniform("DynamicTransforms", dynamicTransforms);
 					renderPass.setUniform("CloudTerrain", this.terrainCut.buffer());
 					rainPipelineSet = true;
