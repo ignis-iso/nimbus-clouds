@@ -556,11 +556,12 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		int pendingRevision = -1;
 		int builtRevision = -1;
 		int meshFaces;
+		/** The last of {@link #meshFaces}: voxels fading in or out, drawn after the rest without writing depth. */
+		int fadingFaces;
 		int insideFaces;
 		CloudMesher.@Nullable Mesh insideMesh;
 		/** The mesh of the previous shape step: the current one fades from it to its own shape. */
 		CloudMesher.@Nullable Mesh fadeFrom;
-		String morphInfo = "";
 		int insideX = Integer.MIN_VALUE;
 		int insideY = Integer.MIN_VALUE;
 		int insideZ = Integer.MIN_VALUE;
@@ -616,7 +617,6 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				double windOffsetX = Math.cos(windAngle) * speed * shape.windTime();
 				double windOffsetZ = Math.sin(windAngle) * speed * shape.windTime();
 				CloudMesher.Mesh fadeFrom = this.fadeBase(current, shape);
-				this.morphInfo = fadeFrom == null ? "none" : String.format(Locale.ROOT, "from t%.0f c%d,%d to t%.0f c%d,%d", fadeFrom.shape().windTime(), fadeFrom.centerX(), fadeFrom.centerZ(), shape.windTime(), camCellX, camCellZ);
 				boolean withRain = config.distantRain && (this.kind == CloudKind.CUMULUS || this.kind == CloudKind.CUMULONIMBUS);
 				this.pending = CompletableFuture.supplyAsync(() -> {
 					long start = System.nanoTime();
@@ -724,6 +724,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 			this.mesh = built;
 			this.meshFaces = built.faceCount();
+			this.fadingFaces = built.fadingFaces();
 			this.builtRevision = this.pendingRevision;
 			this.insideMesh = null;
 		}
@@ -860,15 +861,27 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 		void draw(RenderPass renderPass) {
 			renderPass.setUniform("CloudInfo", this.ubo.currentBuffer());
-			if (this.meshFaces > 0 && this.meshBuffer != null) {
+			int solid = this.meshFaces - Math.min(this.fadingFaces, this.meshFaces);
+			if (solid > 0 && this.meshBuffer != null) {
 				renderPass.setUniform("CloudFaces", this.meshBuffer.currentBuffer());
-				renderPass.drawIndexed(6 * this.meshFaces, 1, 0, 0, 0);
+				renderPass.drawIndexed(6 * solid, 1, 0, 0, 0);
 			}
 
 			if (this.insideFaces > 0 && this.insideBuffer != null) {
 				renderPass.setUniform("CloudFaces", this.insideBuffer.currentBuffer());
 				renderPass.drawIndexed(6 * this.insideFaces, 1, 0, 0, 0);
 			}
+		}
+
+		boolean hasFadingToDraw() {
+			return this.ubo != null && this.meshBuffer != null && this.fadingFaces > 0 && this.fadingFaces <= this.meshFaces;
+		}
+
+		/** The voxels fading in or out over the current shape step, after every solid face. */
+		void drawFading(RenderPass renderPass) {
+			renderPass.setUniform("CloudInfo", this.ubo.currentBuffer());
+			renderPass.setUniform("CloudFaces", this.meshBuffer.currentBuffer());
+			renderPass.drawIndexed(6 * this.fadingFaces, 1, 6 * (this.meshFaces - this.fadingFaces), 0, 0);
 		}
 
 		boolean holdsResources() {
@@ -912,6 +925,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			this.fadeFrom = null;
 			this.insideMesh = null;
 			this.meshFaces = 0;
+			this.fadingFaces = 0;
 			this.insideFaces = 0;
 			this.rain = RainShafts.Faces.EMPTY;
 			this.rainFaces = 0;
@@ -972,17 +986,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		String describe() {
 			CloudMesher.Mesh m = this.mesh;
 			return this.kind.name().toLowerCase(Locale.ROOT) + (this.far ? "_far" : "") + ":" + this.meshFaces + (this.rainFaces > 0 ? "+rain" + this.rainFaces : "") + (this.pending != null ? "*" : "")
-				+ (m == null ? "" : "/" + this.lastBuildMillis + "ms" + (this.far ? "@" + m.radius() * m.shape().cellWidth() + "b" : ""))
-				+ (m == null || this.kind != CloudKind.CUMULUS || this.far ? "" : " morph[" + this.morphInfo + " " + morphCounts(m) + "]");
-		}
-
-		private static String morphCounts(CloudMesher.Mesh m) {
-			int[] counts = new int[4];
-			for (int f = 0; f < m.faceCount(); f++) {
-				counts[(m.faces()[f * CloudMesher.BYTES_PER_FACE + 5] >> 5) & 3]++;
-			}
-
-			return "appear=" + counts[1] + " vanish=" + counts[2] + " t" + (long) m.shape().windTime() + " c" + m.centerX() + "," + m.centerZ();
+				+ (m == null ? "" : "/" + this.lastBuildMillis + "ms" + (this.far ? "@" + m.radius() * m.shape().cellWidth() + "b" : ""));
 		}
 	}
 
@@ -1053,7 +1057,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		if (this.hasSomethingToDraw()) {
 			renderPass.pushDebugGroup(() -> "Nimbus Clouds");
 			RenderSystem.bindDefaultUniforms(renderPass);
-			this.draw(renderPass, NimbusPipelines.CLOUDS, NimbusPipelines.RAIN_SHAFTS);
+			this.draw(renderPass, NimbusPipelines.CLOUDS, NimbusPipelines.FADING_CLOUDS, NimbusPipelines.RAIN_SHAFTS);
 			renderPass.popDebugGroup();
 		}
 	}
@@ -1072,11 +1076,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				renderPass.draw(3, 1, 0, 0);
 			}
 
-			this.draw(renderPass, pipeline, NimbusPipelines.OIT_RAIN_SHAFTS.getPipeline(stage));
+			this.draw(renderPass, pipeline, pipeline, NimbusPipelines.OIT_RAIN_SHAFTS.getPipeline(stage));
 		}
 	}
 
-	private void draw(RenderPass renderPass, RenderPipeline pipeline, RenderPipeline rainPipeline) {
+	private void draw(RenderPass renderPass, RenderPipeline pipeline, RenderPipeline fadingPipeline, RenderPipeline rainPipeline) {
 		GpuBufferSlice dynamicTransforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy());
 		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
 		renderPass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
@@ -1086,6 +1090,20 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		for (Layer layer : this.drawOrder) {
 			if (layer.hasSomethingToDraw()) {
 				layer.draw(renderPass);
+			}
+		}
+
+		// Voxels in the middle of a shape change, over the solid clouds: depth-tested, not writing depth.
+		boolean fadingPipelineSet = false;
+		for (Layer layer : this.drawOrder) {
+			if (layer.hasFadingToDraw()) {
+				if (!fadingPipelineSet) {
+					renderPass.setPipeline(RenderSystem.getCompiledPipeline(fadingPipeline));
+					renderPass.setUniform("DynamicTransforms", dynamicTransforms);
+					fadingPipelineSet = true;
+				}
+
+				layer.drawFading(renderPass);
 			}
 		}
 

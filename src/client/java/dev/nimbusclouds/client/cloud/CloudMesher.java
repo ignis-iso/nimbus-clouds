@@ -38,6 +38,10 @@ public final class CloudMesher {
 	/** Face flags (bits 5-6 of the direction byte): voxels fading in or out over one shape step. */
 	private static final int APPEARING = 1 << 5;
 	private static final int VANISHING = 2 << 5;
+	/** How a face is shaded over a shape step (see {@link #emitFlagged}). */
+	private static final int SHADE_NEW = 0;
+	private static final int SHADE_OLD = 1;
+	private static final int SHADE_BLEND = 2;
 	private static final int CHUNK = 2048;
 
 	/** Leaves cores for the game itself; the mesher is background work. */
@@ -63,7 +67,7 @@ public final class CloudMesher {
 	 */
 	public record Mesh(
 		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, byte[] faces, int faceCount, FlowGrid flow, int flowOffset,
-		int byteLength, TerrainContext terrain, long[] masks, byte[] storms
+		int byteLength, TerrainContext terrain, long[] masks, byte[] storms, int fadingFaces
 	) {
 		/** Storm level of a column, 0..3, relative to the mesh centre (0 outside the mesh). */
 		public int storm(int dx, int dz) {
@@ -136,6 +140,11 @@ public final class CloudMesher {
 		}
 
 		boolean filled(int dx, int y, int dz) {
+			return this.filled(this.masks, dx, y, dz);
+		}
+
+		/** Like {@link #filled(int, int, int)} in another set of voxels of this grid (the previous step's). */
+		boolean filled(long[] voxels, int dx, int y, int dz) {
 			if (y < 0 || y >= 63) {
 				return false;
 			}
@@ -146,7 +155,7 @@ public final class CloudMesher {
 				return false;
 			}
 
-			return (this.masks[x + z * this.size] >>> y & 1L) != 0L;
+			return (voxels[x + z * this.size] >>> y & 1L) != 0L;
 		}
 	}
 
@@ -196,22 +205,6 @@ public final class CloudMesher {
 
 		if (fadeFrom != null) {
 			grid.previous = previousVoxels(grid, fadeFrom, shape, centerX, centerZ, r, skip2);
-			long[] near = new long[3];
-			long[] all = new long[3];
-			for (int dz = -r; dz <= r; dz++) {
-				for (int dx = -r; dx <= r; dx++) {
-					int i = grid.index(dx, dz);
-					long m = grid.masks[i], p = grid.previous[i];
-					long[] t = dx * dx + dz * dz < 625 ? near : null;
-					for (long[] a : t == null ? new long[][]{all} : new long[][]{all, near}) {
-						a[0] += Long.bitCount(m & p);
-						a[1] += Long.bitCount(m & ~p);
-						a[2] += Long.bitCount(p & ~m);
-					}
-				}
-			}
-			if (shape.kind() == CloudKind.CUMULUS && inner == 0) lastMorphStats = "voxels stable/appear/vanish all=" + all[0] + "/" + all[1] + "/" + all[2] + " near=" + near[0] + "/" + near[1] + "/" + near[2]
-				+ " oldNear=" + countNear(fadeFrom, centerX - fadeFrom.centerX(), centerZ - fadeFrom.centerZ()) + " newNear=" + countNear(grid.masks, grid, 0);
 		}
 
 		// Sunlight marches through the voxel grid in voxel units, so scale the vertical step.
@@ -224,8 +217,10 @@ public final class CloudMesher {
 		int[] ring = ring(r);
 		int chunks = (ring.length + CHUNK - 1) / CHUNK;
 		FaceWriter[] parts = new FaceWriter[chunks];
+		FaceWriter[] fadingParts = new FaceWriter[chunks];
 		POOL.submit(() -> IntStream.range(0, chunks).parallel().forEach(c -> {
 			FaceWriter out = new FaceWriter(16 * 1024);
+			FaceWriter fading = new FaceWriter(grid.previous == null ? BYTES_PER_FACE : 4 * 1024);
 			int end = Math.min(ring.length, (c + 1) * CHUNK);
 			for (int k = c * CHUNK; k < end; k++) {
 				int packed = ring[k];
@@ -235,15 +230,20 @@ public final class CloudMesher {
 					continue;
 				}
 
-				emitColumn(grid, out, (short) (packed & 0xFFFF), packed >> 16, light);
+				emitColumn(grid, out, fading, (short) (packed & 0xFFFF), packed >> 16, light);
 			}
 
 			parts[c] = out;
+			fadingParts[c] = fading;
 		})).join();
 
+		// Faces fading in or out come last: they are drawn after the others and write no depth, or a
+		// faint one in front would hide the solid cloud behind it.
 		int total = 0;
-		for (FaceWriter part : parts) {
-			total += part.count;
+		int fadingTotal = 0;
+		for (int c = 0; c < chunks; c++) {
+			total += parts[c].count + fadingParts[c].count;
+			fadingTotal += fadingParts[c].count;
 		}
 
 		int flowOffset = total * BYTES_PER_FACE;
@@ -255,11 +255,16 @@ public final class CloudMesher {
 			pos += part.count * BYTES_PER_FACE;
 		}
 
+		for (FaceWriter part : fadingParts) {
+			System.arraycopy(part.data, 0, faces, pos, part.count * BYTES_PER_FACE);
+			pos += part.count * BYTES_PER_FACE;
+		}
+
 		if (flow != null) {
 			flow.writeBytes(faces, flowOffset);
 		}
 
-		return new Mesh(shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks, grid.storms);
+		return new Mesh(shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks, grid.storms, fadingTotal);
 	}
 
 	/**
@@ -267,20 +272,6 @@ public final class CloudMesher {
 	 * each voxel from column c - v * step to c (the new mesh starts where the old one ended), so the
 	 * old column is looked up upstream. Columns the old mesh did not cover count as unchanged.
 	 */
-	public static volatile String lastMorphStats = "";
-
-	private static long countNear(Mesh m, int ox, int oz) {
-		long n = 0;
-		for (int dz = -25; dz <= 25; dz++) for (int dx = -25; dx <= 25; dx++) if (dx * dx + dz * dz < 625) n += Long.bitCount(m.column(ox + dx, oz + dz));
-		return n;
-	}
-
-	private static long countNear(long[] masks, Grid grid, int unused) {
-		long n = 0;
-		for (int dz = -25; dz <= 25; dz++) for (int dx = -25; dx <= 25; dx++) if (dx * dx + dz * dz < 625) n += Long.bitCount(masks[grid.index(dx, dz)]);
-		return n;
-	}
-
 	private static long[] previousVoxels(Grid grid, Mesh old, CloudShape shape, int centerX, int centerZ, int r, int skip2) {
 		long[] previous = new long[grid.masks.length];
 		double cellsPerStep = FlowGrid.STEP_SECONDS / shape.cellWidth();
@@ -308,7 +299,7 @@ public final class CloudMesher {
 		return previous;
 	}
 
-	private static void emitColumn(Grid grid, FaceWriter out, int dx, int dz, float[] light) {
+	private static void emitColumn(Grid grid, FaceWriter out, FaceWriter fading, int dx, int dz, float[] light) {
 		int i = grid.index(dx, dz);
 		long m = grid.masks[i];
 		long p = grid.previous == null ? m : grid.previous[i];
@@ -340,51 +331,61 @@ public final class CloudMesher {
 		int[] dirs = {DIR_NORTH, DIR_SOUTH, DIR_WEST, DIR_EAST};
 		int stormBits = storm << 3;
 		if (stable != 0L) {
-			emitFlagged(grid, out, m, stable & ~(stable >>> 1), dx, dz, DIR_UP, stormBits, light);
-			emitFlagged(grid, out, m, stable & ~(stable << 1), dx, dz, DIR_DOWN, stormBits, light);
+			emitFlagged(grid, out, p, stable & ~(stable >>> 1), dx, dz, DIR_UP, stormBits, light, SHADE_BLEND);
+			emitFlagged(grid, out, p, stable & ~(stable << 1), dx, dz, DIR_DOWN, stormBits, light, SHADE_BLEND);
 			for (int k = 0; k < 4; k++) {
 				int n = neighbours[k];
-				emitFlagged(grid, out, m, stable & ~(masks[n] & previous[n]), dx, dz, dirs[k], stormBits, light);
+				emitFlagged(grid, out, p, stable & ~(masks[n] & previous[n]), dx, dz, dirs[k], stormBits, light, SHADE_BLEND);
 			}
 		}
 
 		if (appearing != 0L) {
 			int flags = stormBits | APPEARING;
-			emitFlagged(grid, out, m, appearing & ~(m >>> 1), dx, dz, DIR_UP, flags, light);
-			emitFlagged(grid, out, m, appearing & ~(m << 1), dx, dz, DIR_DOWN, flags, light);
+			emitFlagged(grid, fading, m, appearing & ~(m >>> 1), dx, dz, DIR_UP, flags, light, SHADE_NEW);
+			emitFlagged(grid, fading, m, appearing & ~(m << 1), dx, dz, DIR_DOWN, flags, light, SHADE_NEW);
 			for (int k = 0; k < 4; k++) {
-				emitFlagged(grid, out, m, appearing & ~masks[neighbours[k]], dx, dz, dirs[k], flags, light);
+				emitFlagged(grid, fading, m, appearing & ~masks[neighbours[k]], dx, dz, dirs[k], flags, light, SHADE_NEW);
 			}
 		}
 
 		if (vanishing != 0L) {
 			int flags = stormBits | VANISHING;
-			emitFlagged(grid, out, m, vanishing & ~(p >>> 1), dx, dz, DIR_UP, flags, light);
-			emitFlagged(grid, out, m, vanishing & ~(p << 1), dx, dz, DIR_DOWN, flags, light);
+			emitFlagged(grid, fading, p, vanishing & ~(p >>> 1), dx, dz, DIR_UP, flags, light, SHADE_OLD);
+			emitFlagged(grid, fading, p, vanishing & ~(p << 1), dx, dz, DIR_DOWN, flags, light, SHADE_OLD);
 			for (int k = 0; k < 4; k++) {
-				emitFlagged(grid, out, m, vanishing & ~previous[neighbours[k]], dx, dz, dirs[k], flags, light);
+				emitFlagged(grid, fading, p, vanishing & ~previous[neighbours[k]], dx, dz, dirs[k], flags, light, SHADE_OLD);
 			}
 		}
 	}
 
 	private static void emit(Grid grid, FaceWriter out, long column, long faces, int dx, int dz, int dir, int storm, float[] light) {
-		emitFlagged(grid, out, column, faces, dx, dz, dir, storm << 3, light);
+		emitFlagged(grid, out, column, faces, dx, dz, dir, storm << 3, light, SHADE_NEW);
 	}
 
-	/** @param flags storm level (bits 3-4) and fade flags (bits 5-6), already in place */
-	private static void emitFlagged(Grid grid, FaceWriter out, long column, long faces, int dx, int dz, int dir, int flags, float[] light) {
+	/**
+	 * @param column the voxels the face is shaded against: the previous step's, unless {@code shade} is {@link #SHADE_NEW}
+	 * @param flags  storm level (bits 3-4) and fade flags (bits 5-6), already in place
+	 * @param shade  sunlight is stored twice (low nibble: with the new voxels, high: with the previous
+	 *               step's) and blended over the step, so the shading morphs with the shape. Solid faces
+	 *               blend; fading-out ones keep the old light, fading-in ones the new
+	 */
+	private static void emitFlagged(
+		Grid grid, FaceWriter out, long column, long faces, int dx, int dz, int dir, int flags, float[] light, int shade
+	) {
+		long[] occlusion = shade == SHADE_NEW || grid.previous == null ? grid.masks : grid.previous;
 		while (faces != 0L) {
 			int y = Long.numberOfTrailingZeros(faces);
 			faces &= faces - 1L;
 			int sky = Math.min(15, Long.bitCount(column >>> (y + 1)));
-			int ao = ambientOcclusion(grid, dx, y, dz, dir);
-			int sun = sunlight(grid, dx, y, dz, dir, light);
-			out.put(dx, y, dz, 0, dir | flags, ao | sky << 4, sun);
+			int ao = ambientOcclusion(grid, occlusion, dx, y, dz, dir);
+			int sunOld = sunlight(grid, occlusion, dx, y, dz, dir, light);
+			int sunNew = shade == SHADE_BLEND ? sunlight(grid, grid.masks, dx, y, dz, dir, light) : sunOld;
+			out.put(dx, y, dz, 0, dir | flags, ao | sky << 4, sunNew | sunOld << 4);
 		}
 	}
 
 	/** How many of the 8 cells around the empty cell in front of the face are filled: hollows look darker. */
-	private static int ambientOcclusion(Grid grid, int x, int y, int z, int dir) {
+	private static int ambientOcclusion(Grid grid, long[] voxels, int x, int y, int z, int dir) {
 		int fx = x + DIR_X[dir];
 		int fy = y + DIR_Y[dir];
 		int fz = z + DIR_Z[dir];
@@ -396,9 +397,9 @@ public final class CloudMesher {
 				}
 
 				boolean filled = switch (dir) {
-					case DIR_DOWN, DIR_UP -> grid.filled(fx + a, fy, fz + b);
-					case DIR_NORTH, DIR_SOUTH -> grid.filled(fx + a, fy + b, fz);
-					default -> grid.filled(fx, fy + a, fz + b);
+					case DIR_DOWN, DIR_UP -> grid.filled(voxels, fx + a, fy, fz + b);
+					case DIR_NORTH, DIR_SOUTH -> grid.filled(voxels, fx + a, fy + b, fz);
+					default -> grid.filled(voxels, fx, fy + a, fz + b);
 				};
 				if (filled) {
 					count++;
@@ -410,7 +411,7 @@ public final class CloudMesher {
 	}
 
 	/** Marches from the face towards the sun and counts the cloud in the way: 15 = fully lit. */
-	private static int sunlight(Grid grid, int x, int y, int z, int dir, float[] light) {
+	private static int sunlight(Grid grid, long[] voxels, int x, int y, int z, int dir, float[] light) {
 		float px = x + 0.5F + DIR_X[dir] * 0.5F;
 		float py = y + 0.5F + DIR_Y[dir] * 0.5F;
 		float pz = z + 0.5F + DIR_Z[dir] * 0.5F;
@@ -423,7 +424,7 @@ public final class CloudMesher {
 				break;
 			}
 
-			if (grid.filled(sx, sy, sz)) {
+			if (grid.filled(voxels, sx, sy, sz)) {
 				// Cloud close to the face blocks more light than cloud far along the ray.
 				density += 1.0F - step / (SUN_STEPS + 4.0F);
 			}
@@ -457,7 +458,7 @@ public final class CloudMesher {
 				for (int y = Math.max(0, camY - 1); y <= Math.min(mesh.shape().layers() - 1, camY + 1); y++) {
 					if ((column >>> y & 1L) != 0L) {
 						for (int dir = 0; dir < 6; dir++) {
-							out.put(x, y, z, 1, dir | storm[0] << 3, 8, 6);
+							out.put(x, y, z, 1, dir | storm[0] << 3, 8, 6 | 6 << 4);
 						}
 					}
 				}

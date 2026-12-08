@@ -71,6 +71,14 @@ public final class NimbusPipelines {
 		RenderPipeline.builder(SNIPPET).withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds")).build()
 	);
 
+	/** Voxels fading in or out: drawn after the solid ones, depth-tested but not writing depth. */
+	public static final RenderPipeline FADING_CLOUDS = RenderPipelines.register(
+		RenderPipeline.builder(SNIPPET)
+			.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds_fading"))
+			.withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
+			.build()
+	);
+
 	public static final OitPipelineSet OIT_CLOUDS = RenderPipelines.register(
 		OitPipelineSet.builder("nimbusclouds_volumetric_clouds", RenderPipeline.builder(OIT_SNIPPET))
 			.withDepthBoundsModifier(depthBounds -> depthBounds.withDepthStencilState(DepthStencilState.DEFAULT))

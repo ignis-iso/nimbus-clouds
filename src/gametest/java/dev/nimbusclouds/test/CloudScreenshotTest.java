@@ -261,7 +261,7 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 	/** Frames from 0.4 s before a shape step (every 200 ticks) to 1.6 s after it. */
 	private static void morphBurst(ClientGameTestContext context, TestSingleplayerContext world, String name) {
 		world.getServer().runCommand("time set 6000");
-		world.getServer().runCommand("tp @a 0 230 0 -60 0");
+		world.getServer().runCommand("tp @a 0 330 0 -60 12");
 		context.waitTicks(60);
 		long now = context.computeOnClient(mc -> mc.level.getGameTime());
 		context.waitTicks((int) Math.floorMod(192 - now, 200L) + 200);
