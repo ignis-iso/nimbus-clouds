@@ -70,7 +70,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private static final double REBUILD_DRIFT_BLOCKS = 48.0;
 	/** The sun's direction is baked into the mesh (self-shadowing); rebuild when it moves this much. */
 	private static final double LIGHT_STEP_DEGREES = 2.0;
-	private static final double EVOLUTION_STEP_SECONDS = 10.0;
+	private static final double EVOLUTION_STEP_SECONDS = FlowGrid.STEP_SECONDS;
 	/** Newly loaded terrain eases its effect in over this long, so clouds never pop. */
 	private static final long TERRAIN_FADE_IN_MILLIS = 20_000L;
 	private static final int INSIDE_BYTES = 6 * 27 * CloudMesher.BYTES_PER_FACE;
@@ -84,7 +84,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** Distant clouds never reach further than this, in blocks. */
 	private static final int MAX_FAR_BLOCKS = 16384;
 	/** The distant mesh's cells grow so its radius stays within this many cells. */
-	private static final int FAR_MAX_CELLS = 512;
+	private static final int FAR_MAX_CELLS = 384;
 
 	private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
 		Thread thread = new Thread(runnable, "Nimbus Clouds mesher");
@@ -99,6 +99,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** Layers sorted farthest first, so translucent levels blend in the right order. */
 	private final Layer[] drawOrder = this.layers.clone();
 	private boolean failed;
+	/** Distance to the farthest cloud vertex, in blocks (for the camera's far plane). */
+	private volatile float reach;
 	/** Vanilla asked for the clouds this frame (with a shader pack, it may not). */
 	private boolean preparedThisFrame;
 	/** Eased sky-light multiplier under the clouds, 1 in the open. */
@@ -117,6 +119,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	public static boolean enabled() {
 		NimbusConfig config = NimbusConfig.get();
 		return config.enabled && !INSTANCE.failed && (config.shaderPackClouds || !IrisCompat.shaderPackInUse());
+	}
+
+	/** How far the clouds reach from the camera, in blocks; 0 when Nimbus is off. */
+	public static float cloudReach() {
+		return enabled() ? INSTANCE.reach : 0.0F;
 	}
 
 	/** A shader pack is active: Nimbus draws after the pack instead of inside the world passes. */
@@ -237,24 +244,34 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		int distant = Math.max(DistantHorizonsCompat.renderDistanceBlocks(), VoxyCompat.renderDistanceBlocks());
 		int farBlocks = config.farDistance <= 0 ? 0 : Math.min(MAX_FAR_BLOCKS, distant > 0 ? distant : config.farDistance);
 
+		boolean farActive = farBlocks >= radiusBlocks * 1.25;
+
 		long seed = ((BiomeManagerAccessor) level.getBiomeManager()).nimbusclouds$getBiomeZoomSeed();
 		seed ^= level.dimension().identifier().hashCode() * 0x9E3779B97F4A7C15L;
 		int quads = 0;
 		for (Layer layer : this.layers) {
 			CloudShape shape = desiredShape(layer.kind, seed, config, rain, thunder, seconds, light);
 			int layerRadius = radiusBlocks;
+			layer.vanillaRange = range * 16.0F;
+			layer.fadesOut = true;
 			if (shape != null && layer.far) {
-				if (farBlocks < radiusBlocks * 1.25) {
+				if (!farActive) {
 					shape = null;
 				} else {
-					int cell = Math.max(config.cellWidth * 4, (farBlocks + FAR_MAX_CELLS - 1) / FAR_MAX_CELLS);
-					shape = coarser(shape, (cell + config.cellWidth - 1) / config.cellWidth * config.cellWidth);
+					// Voxels two to three times wider than the detailed ones; taller only when much wider.
+					int cell = Math.max(config.cellWidth * 2, (farBlocks + FAR_MAX_CELLS - 1) / FAR_MAX_CELLS);
+					cell = (cell + config.cellWidth - 1) / config.cellWidth * config.cellWidth;
+					shape = coarser(shape, cell, config.cellHeight * Math.max(1, cell / (config.cellWidth * 3)));
 					layerRadius = farBlocks;
 				}
 			} else if (layer.kind != CloudKind.CUMULUS) {
 				// The upper levels are cheap (one to three voxels thick): they go all the way out.
 				layerRadius = Math.max(radiusBlocks, farBlocks);
+			} else {
+				layer.fadesOut = !farActive;
 			}
+
+			layer.hazeBlocks = layer.kind == CloudKind.CUMULUS ? (farActive ? farBlocks : radiusBlocks) : (float) (layerRadius * layer.kind.radiusFactor);
 
 			if (shape == null) {
 				layer.release();
@@ -271,6 +288,19 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		this.updateSkyShade(config, light, cameraPos, rain);
+
+		float farthest = 0.0F;
+		for (Layer layer : this.layers) {
+			CloudMesher.Mesh m = layer.mesh;
+			if (m != null && layer.meshFaces > 0) {
+				// Mesh radius plus the drift before the next rebuild, and the height above the camera.
+				double horizontal = (m.radius() + 2.0) * m.shape().cellWidth() + REBUILD_DRIFT_BLOCKS * 2.0;
+				double vertical = Math.abs(cloudBottom + layer.kind.altitude - cameraPos.y) + m.shape().layers() * m.shape().cellHeight();
+				farthest = Math.max(farthest, (float) Math.hypot(horizontal, vertical));
+			}
+		}
+
+		this.reach = farthest;
 
 		double camY = cameraPos.y;
 		Arrays.sort(this.drawOrder, Comparator.comparingDouble(
@@ -426,9 +456,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		);
 	}
 
-	/** The same clouds in bigger voxels (twice as tall), for the distant mesh. */
-	private static CloudShape coarser(CloudShape s, int cellWidth) {
-		int cellHeight = s.cellHeight() * 2;
+	/** The same clouds in bigger voxels, for the distant mesh. */
+	private static CloudShape coarser(CloudShape s, int cellWidth, int cellHeight) {
 		return new CloudShape(
 			s.seed(), cellWidth, cellHeight, CloudShape.layersFor(s.thickness(), cellHeight), s.coverage(), s.thickness(), s.stormThreshold(),
 			s.time(), s.lightX(), s.lightY(), s.lightZ(), s.windTime(), s.windVariation(), s.convergence(), s.kind(), s.windAngle()
@@ -440,8 +469,14 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		final CloudKind kind;
 		/** The distant, coarse low clouds: a ring around the detailed mesh. */
 		final boolean far;
-		/** Range of the detailed low clouds, in blocks: the distant mesh fades in there. */
+		/** Range of the detailed low clouds, in blocks: the distant mesh starts there. */
 		int nearBlocks;
+		/** Vanilla's cloud range in blocks: fog closer than this means something restricts sight. */
+		float vanillaRange;
+		/** False for the detailed low clouds while the distant mesh carries them on. */
+		boolean fadesOut = true;
+		/** Distance over which haze builds up: the whole reach of this level. */
+		float hazeBlocks;
 		/** Cloud space minus world space at the last prepare, local wind at the camera included. */
 		double spaceOffsetX;
 		double spaceOffsetZ;
@@ -483,8 +518,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			);
 			int camCellX = (int) Math.floor(cloudSpaceX / shape.cellWidth());
 			int camCellZ = (int) Math.floor(cloudSpaceZ / shape.cellWidth());
-			// The distant mesh leaves out what the detailed one covers, up to where that starts fading out.
-			int innerRadius = this.far ? Math.max(0, (int) Math.floor(nearBlocks * 0.6 / shape.cellWidth()) - 1) : 0;
+			// The distant mesh leaves out what the detailed one covers (overlapping it by less than a voxel).
+			int innerRadius = this.far ? Math.max(0, (int) Math.floor((double) nearBlocks / shape.cellWidth())) : 0;
 
 			if (this.pending != null && this.pending.isDone()) {
 				CompletableFuture<CloudMesher.Mesh> done = this.pending;
@@ -637,10 +672,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 						(float) (current.centerZ() * (double) shape.cellWidth() - cloudSpaceZ),
 						(float) config.opacity * this.kind.opacity
 					)
-					.putVec4(shape.cellWidth(), shape.cellHeight(), shape.cellWidth(), shape.layers())
+					.putVec4(shape.cellWidth(), shape.cellHeight(), shape.cellWidth(), this.vanillaRange)
 					.putVec4(light.dirX(), light.dirY(), light.dirZ(), light.strength())
 					.putVec4(light.sunset())
-					.putVec4(light.tint().x(), light.tint().y(), light.tint().z(), (float) current.radius() * shape.cellWidth())
+					.putVec4(light.tint().x(), light.tint().y(), light.tint().z(), this.fadesOut ? (float) current.radius() * shape.cellWidth() : 0.0F)
 					.putIVec4(
 						current.flow() == null ? 0 : current.flow().origin(),
 						FlowGrid.SPACING,
@@ -648,7 +683,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 						current.flowOffset()
 					)
 					.putVec4(sinceBuild, flowX, flowZ, this.insideAmount)
-					.putVec4(this.kind.iridescence, this.kind.softShading, this.nearBlocks, this.far ? 1.0F : this.kind == CloudKind.CUMULUS ? 0.0F : 2.0F);
+					.putVec4(this.kind.iridescence, this.kind.softShading, this.hazeBlocks, this.kind.ordinal());
 			}
 		}
 
@@ -756,7 +791,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		String describe() {
 			CloudMesher.Mesh m = this.mesh;
 			return this.kind.name().toLowerCase(Locale.ROOT) + (this.far ? "_far" : "") + ":" + this.meshFaces + (this.pending != null ? "*" : "")
-				+ (m == null ? "" : "/" + this.lastBuildMillis + "ms");
+				+ (m == null ? "" : "/" + this.lastBuildMillis + "ms" + (this.far ? "@" + m.radius() * m.shape().cellWidth() + "b" : ""));
 		}
 	}
 

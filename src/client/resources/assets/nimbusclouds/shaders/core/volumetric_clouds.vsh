@@ -11,13 +11,13 @@
 layout(std140) uniform CloudInfo {
     vec4 CloudColor;   // vanilla cloud colour (time of day, rain): overall brightness
     vec4 CloudOffset;  // xyz: mesh origin relative to the camera, w: opacity
-    vec4 CellSize;     // xyz: voxel size in blocks, w: layer count
+    vec4 CellSize;     // xyz: voxel size in blocks, w: vanilla cloud range in blocks
     vec4 LightDir;     // xyz: direction to the sun (or moon), w: strength
     vec4 SunsetColor;  // rgb: sunrise/sunset colour, w: amount
-    vec4 SkyTint;      // rgb: hue of the sky, colours the shaded parts, w: mesh radius in blocks
+    vec4 SkyTint;      // rgb: hue of the sky, colours the shaded parts, w: where this mesh fades out, in blocks (0 = it does not: the distant mesh carries on)
     ivec4 FlowGrid;    // local wind grid: x origin (cells), y spacing (cells), z nodes per side (0 = none), w byte offset
     vec4 FlowTime;     // x: seconds since the mesh was built, yz: wind offset at the camera (for inside faces), w: how much the camera is inside a cloud (0..1)
-    vec4 LayerStyle;   // x: iridescence (nacreous clouds), y: soft shading (thin clouds lit through), z: range of the detailed low clouds, w: 0 low clouds, 1 distant low clouds, 2 upper levels
+    vec4 LayerStyle;   // x: iridescence (nacreous clouds), y: soft shading (thin clouds lit through), z: distance over which haze builds up (the whole reach of this level), w: cloud level
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -99,30 +99,39 @@ void main() {
 
     vec3 faceCorner = corner(direction * 4 + (inside ? 3 - quadVertex : quadVertex));
     vec3 pos = (faceCorner + vec3(cellX, cellY, cellZ)) * CellSize.xyz + CloudOffset.xyz;
-    // Whole columns move together (sampled at the column centre), so voxels never tear apart.
-    pos.xz += inside ? FlowTime.yz : flowAt(vec2(cellX, cellZ) + 0.5) * FlowTime.x;
+    // Each corner moves with the wind where it is. The wind is continuous, so corners shared by
+    // neighbouring voxels move together and no crack opens between them (sampling once per column
+    // left sub-pixel gaps that sparkled with sky).
+    pos.xz += inside ? FlowTime.yz : flowAt(vec2(cellX, cellZ) + faceCorner.xz) * FlowTime.x;
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
     vertexDistance = fog_spherical_distance(pos);
-    // Keep clouds crisp most of the way out, then fade them into the sky before the mesh ends.
-    // Distant and upper clouds reach past the vanilla cloud range, unless fog closes in (water, blindness).
+    // Clouds sink into the haze of the horizon with distance and only turn see-through at the very
+    // end, where they are almost the colour of the sky. The detailed mesh hands over to the distant
+    // one without any fade. Fog closing in (water, blindness, foggy places) cuts every level short.
     float horizontal = length(pos.xz);
-    bool ownRange = LayerStyle.w > 0.5 && FogCloudsEnd >= LayerStyle.z * 0.95;
-    float fadeEnd = ownRange ? SkyTint.w : min(FogCloudsEnd, SkyTint.w);
-    vertexFade = 1.0 - smoothstep(fadeEnd * 0.6, fadeEnd, horizontal);
-    if (LayerStyle.w > 0.5 && LayerStyle.w < 1.5) {
-        // The distant mesh fades in exactly where the detailed one fades out.
-        vertexFade *= smoothstep(LayerStyle.z * 0.6, LayerStyle.z, horizontal);
+    bool restricted = FogCloudsEnd < CellSize.w * 0.95;
+    float fadeEnd = SkyTint.w > 0.0 ? SkyTint.w : 1.0e9;
+    float hazeEnd = LayerStyle.z;
+    if (restricted) {
+        fadeEnd = min(fadeEnd, FogCloudsEnd);
+        hazeEnd = min(hazeEnd, FogCloudsEnd);
     }
+    vertexFade = 1.0 - smoothstep(fadeEnd * 0.75, fadeEnd, horizontal);
 
     vec3 normal = inside ? -normals[direction] : normals[direction];
+    // Far away, tops, sides and undersides shrink below a pixel and alternate as the camera moves:
+    // the contrast between face directions fades with distance, so the distance stays calm.
+    float detail = 1.0 - smoothstep(160.0, 1100.0, horizontal);
 
     // Shaded parts take the colour of the sky; hollows and the depths of big towers are deeper.
     float ambientLight = skyView[direction] * (1.0 - 0.30 * ao) * (1.0 - 0.28 * skyOcclusion);
+    ambientLight = mix(0.84 * (1.0 - 0.28 * skyOcclusion), ambientLight, 0.25 + 0.75 * detail);
     vec3 shadow = mix(vec3(1.0), SkyTint.rgb, 0.85) * mix(0.70, 0.97, ambientLight);
     shadow = mix(shadow, mix(vec3(0.94), SkyTint.rgb, 0.35), LayerStyle.y * 0.6);
 
     // Direct light: wrapped so faces beside the light still catch some, blocked by cloud in the way.
     float facing = clamp(dot(normal, LightDir.xyz) * 0.65 + 0.35, 0.0, 1.0);
+    facing = mix(0.35 + 0.3 * max(LightDir.y, 0.0), facing, 0.3 + 0.7 * detail);
     float direct = facing * sunVisible * LightDir.w;
     vec3 lightColor = mix(vec3(1.0, 0.99, 0.96), SunsetColor.rgb * 1.35, clamp(SunsetColor.w * 1.2, 0.0, 1.0));
     vec3 color = mix(shadow, lightColor, direct);
@@ -133,7 +142,7 @@ void main() {
     color = mix(color, color * mix(vec3(1.0), SunsetColor.rgb * 1.2, glow), SunsetColor.w);
 
     // A touch of per-voxel variation, like the uneven surface of a real cloud.
-    color *= 0.98 + 0.04 * hash(ivec3(cellX, cellY, cellZ) * 7 + ivec3(direction));
+    color *= 1.0 + detail * (0.04 * hash(ivec3(cellX, cellY, cellZ) * 7 + ivec3(direction)) - 0.02);
 
     color *= mix(vec3(1.0), vec3(0.40, 0.42, 0.48), storm);
 
@@ -141,16 +150,20 @@ void main() {
 
     // Nacreous clouds: pastel rainbow bands, faint by day, glowing around sunrise and sunset.
     if (LayerStyle.x > 0.0) {
-        float twilight = clamp(SunsetColor.w * 1.6, 0.0, 1.0);
+        // Real nacreous clouds shine once the sun is at or below the horizon, not while it is still up.
+        float twilight = smoothstep(0.45, 0.95, SunsetColor.w) * smoothstep(0.25, -0.05, LightDir.y);
         float hue = fract(length(pos.xz) / 1400.0 + float(cellX) * 0.004 + float(cellZ) * 0.003);
-        vec3 rainbow = 0.62 + 0.38 * cos(6.28318 * (hue + vec3(0.0, 0.33, 0.67)));
-        color = mix(color, rainbow * mix(0.95, 1.25, twilight), LayerStyle.x * (0.35 + 0.5 * twilight));
-        alpha *= mix(1.0, 0.55 + 0.9 * twilight, LayerStyle.x);
+        vec3 rainbow = 0.72 + 0.26 * cos(6.28318 * (hue + vec3(0.0, 0.33, 0.67)));
+        color = mix(color, rainbow * mix(0.95, 1.2, twilight), LayerStyle.x * 0.55 * twilight);
+        alpha *= mix(1.0, 0.35 + 0.9 * twilight, LayerStyle.x);
     }
     // Inside a cloud the nearby voxels become thin mist, so the player can still see where they go.
     float near = mix(0.12, 1.0, smoothstep(6.0, 48.0, length(pos)));
     alpha *= mix(1.0, near, FlowTime.w);
     // Vanilla's cloud colour darkens at dusk; the upper levels are still in sunlight then.
     vec3 dayLight = mix(CloudColor.rgb, max(CloudColor.rgb, vec3(0.9)), LayerStyle.y * clamp(SunsetColor.w * 1.5, 0.0, 1.0));
-    vertexColor = vec4(clamp(color * dayLight, 0.0, 1.0), alpha);
+    color = clamp(color * dayLight, 0.0, 1.0);
+    // Aerial perspective: far clouds sink into the colour of the horizon instead of turning see-through.
+    color = mix(color, FogColor.rgb, 0.8 * smoothstep(hazeEnd * 0.12, hazeEnd, horizontal));
+    vertexColor = vec4(color, alpha);
 }

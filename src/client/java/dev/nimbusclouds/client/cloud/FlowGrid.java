@@ -8,6 +8,8 @@ package dev.nimbusclouds.client.cloud;
  * can keep moving each column with its local wind between two rebuilds.
  */
 public final class FlowGrid {
+	/** The wind pattern is sampled once per step; meshes are rebuilt at every step. */
+	public static final double STEP_SECONDS = 10.0;
 	/** Node spacing, in cells. */
 	public static final int SPACING = 16;
 	/** Velocity unit in the GPU copy: 1/16 block per second, as int8 (about ±7.9 blocks/s). */
@@ -41,16 +43,21 @@ public final class FlowGrid {
 		double[] vx = new double[n];
 		double[] vz = new double[n];
 		double[] sample = new double[4];
+		double[] next = new double[4];
 		for (int j = 0; j < side; j++) {
 			for (int i = 0; i < side; i++) {
 				double bx = (centerX + origin + i * SPACING) * (double) shape.cellWidth();
 				double bz = (centerZ + origin + j * SPACING) * (double) shape.cellWidth();
 				wind.sample(bx, bz, shape.windTime(), sample);
+				wind.sample(bx, bz, shape.windTime() + STEP_SECONDS, next);
 				int k = i + j * side;
 				dx[k] = sample[0];
 				dz[k] = sample[1];
-				vx[k] = sample[2];
-				vz[k] = sample[3];
+				// Not the instantaneous wind: the average one until the next step. Where air converges the
+				// displacement levels off, so straight-line motion at the instantaneous speed would overshoot,
+				// and the next mesh would pull the clouds back. This way it ends where the next mesh begins.
+				vx[k] = (next[0] - sample[0]) / STEP_SECONDS;
+				vz[k] = (next[1] - sample[1]) / STEP_SECONDS;
 			}
 		}
 
