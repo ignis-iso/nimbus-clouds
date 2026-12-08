@@ -21,9 +21,9 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
   Mapa visto de cima, gerado pelo teste automático: quanto mais claro, mais alto o topo da nuvem; amarelo indica a base elevada; azul é céu aberto. O quadrado laranja é um morro que chega à altura das nuvens, e o vermelho é uma torre bem mais alta que elas.
 - **Vários níveis de nuvens:** acima dos cúmulos há três camadas independentes, cada uma com o próprio vento, forma e iluminação:
   - **altocúmulos** (~220 blocos acima): campos de flocos pequenos em fileiras, que ficam mais comuns com chuva;
-  - **cirros** (~480 acima): faixas finas e longas alinhadas com o vento, que continuam iluminadas em rosa e laranja depois que o sol se põe;
-  - **nuvens estratosféricas (nacaradas)** (~900 acima): raras, em ondas finas sobre poucas regiões do céu, com cores de arco-íris pastel que aparecem quando o sol está no horizonte ou logo abaixo dele.
-- **Cumulonimbos gigantes:** de tempos em tempos, uma torre de tempestade com quase um quilômetro de altura nasce entre os cúmulos, cresce ao longo de alguns minutos, abre uma bigorna no topo levada pelo vento e depois se desfaz. Elas são raras com tempo bom e comuns com chuva e trovoada. São visíveis a vários quilômetros de distância, o que permite paisagens de pôr do sol com nuvens enormes no horizonte. Embaixo da torre chove.
+  - **cirros** (~780 acima, na altura das bigornas das tempestades): faixas finas e longas alinhadas com o vento, que continuam iluminadas em rosa e laranja depois que o sol se põe;
+  - **nuvens estratosféricas (nacaradas)** (~1300 acima, sempre acima de qualquer tempestade): raras, em ondas finas sobre poucas regiões do céu, com cores de arco-íris pastel que aparecem quando o sol está no horizonte ou logo abaixo dele.
+- **Cumulonimbos gigantes:** de tempos em tempos, uma torre de tempestade com cerca de 850 blocos de altura nasce entre os cúmulos, cresce ao longo de alguns minutos, abre uma bigorna no topo levada pelo vento e depois se desfaz. Elas são raras com tempo bom e comuns com chuva e trovoada. São visíveis a vários quilômetros de distância, o que permite paisagens de pôr do sol com nuvens enormes no horizonte. Embaixo da torre chove.
 
   | Ao pôr do sol, a 3 km | Contra o sol | Visto de cima |
   |---|---|---|

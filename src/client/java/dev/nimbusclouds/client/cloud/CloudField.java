@@ -316,7 +316,8 @@ public final class CloudField {
 		double growth = smoothstep(0.0, 0.22, phase);
 		double decay = smoothstep(0.5, GIANT_ACTIVE, phase);
 		double tower = 170.0 + 150.0 * unit(h, 2);
-		double height = (680.0 + 380.0 * unit(h, 3)) * (0.22 + 0.78 * growth);
+		// Grown storms reach the tropopause (the cirrus level) and spread out there: the anvil.
+		double height = (CloudKind.CIRRUS.altitude + 30.0 + 50.0 * unit(h, 3)) * (0.22 + 0.78 * growth);
 		return new Giant(
 			(i + 0.2 + 0.6 * unit(h, 4)) * GIANT_SPACING,
 			(j + 0.2 + 0.6 * unit(h, 5)) * GIANT_SPACING,
@@ -400,7 +401,8 @@ public final class CloudField {
 				break;
 			}
 
-			double anvil = smoothstep(0.74, 0.9, hf) * g.anvilOn();
+			// The anvil is a layer of fixed depth under the top, however tall the tower has grown.
+			double anvil = smoothstep(height - 220.0, height - 80.0, yb) * g.anvilOn();
 			double shift = (g.anvil() - g.tower()) * 0.55 * anvil;
 			double r = Math.hypot(wx - ca * shift, wz - sa * shift);
 			// A wider skirt at the base, a slight narrowing upwards, thinning as the storm rains out.

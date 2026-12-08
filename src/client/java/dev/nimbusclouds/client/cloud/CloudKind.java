@@ -20,9 +20,11 @@ public enum CloudKind {
 	/** Altocumulus ("mackerel sky") that becomes a grey altostratus sheet in rain. */
 	ALTOCUMULUS(220, 2, 3, 1.5, 1.3, 0.92F, 0.0F, 0.35F),
 	/** Cirrus: long thin streaks of ice drawn out by the high wind. */
-	CIRRUS(480, 2, 1, 2.2, 1.6, 0.5F, 0.0F, 0.8F),
+	// Cirrus sit at the tropopause, where the anvils of the giant storms spread out.
+	CIRRUS(780, 2, 1, 2.2, 1.6, 0.5F, 0.0F, 0.8F),
 	/** Polar stratospheric (nacreous) clouds: rare, wavy, iridescent at twilight. */
-	STRATOSPHERIC(900, 4, 1, 0.6, 2.0, 0.42F, 1.0F, 1.0F),
+	// Nacreous clouds are in the stratosphere, above any storm.
+	STRATOSPHERIC(1300, 4, 1, 0.6, 2.0, 0.42F, 1.0F, 1.0F),
 	/**
 	 * Giant cumulonimbus: towers up to about a kilometre with an anvil on top, seen from far away.
 	 * Same clouds space, wind and noise as the low level (they rise out of it); much bigger voxels.
