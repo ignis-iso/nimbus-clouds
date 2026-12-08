@@ -61,6 +61,11 @@ public final class NimbusConfig {
 	public double midClouds = 0.3;
 	/** Coverage of the high cirrus layer, 0..1 (0 hides it). */
 	public double highClouds = 0.4;
+	/**
+	 * Client-side weather: in clear weather it rains under storm cells and the tallest towers. When the
+	 * server makes it rain, it rains everywhere as in vanilla. Rain never falls above the clouds.
+	 */
+	public boolean localWeather = true;
 	/** Visual only: sunlight (and moonlight) dims while a cloud passes in front of the sun. */
 	public boolean cloudShade = true;
 	/** Rare, very high nacreous clouds that shine in rainbow colours at sunrise and sunset. */

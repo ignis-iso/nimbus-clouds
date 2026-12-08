@@ -40,6 +40,21 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			context.waitTicks(60);
 			shot(context, world, "time set 6000", "tp @a 0 -58 0 -60 -10", "6g_ground_shade_off");
 			setFlag(context, "cloudShade", true);
+
+			// Local weather: clear sky, standing under a storm cell. It rains there and nowhere else.
+			setConfig(context, "stormFrequency", 1.0);
+			shot(context, world, "time set 6000", "tp @a 0 300 0 -60 20", "6h0_storms");
+			int[] storm = findRain(context);
+			if (storm == null) {
+				System.out.println("[nimbus-test] no storm cell found for the local-rain shot");
+			} else {
+				System.out.println("[nimbus-test] storm cell at " + storm[0] + "," + storm[1]);
+				String tp = "tp @a " + storm[0] + " -58 " + storm[1] + " -60 -4";
+				shot(context, world, "time set 6000", tp, "6h_local_rain");
+				context.waitTicks(100);
+				shot(context, world, "time set 6000", tp, "6i_local_rain_later");
+			}
+			setConfig(context, "stormFrequency", 0.35);
 			// Same spot seen from straight above, 30 s apart: columns drift with their local wind.
 			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "6b_top_t0");
 			context.waitTicks(500);
@@ -160,6 +175,36 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				Object config = c.getMethod("get").invoke(null);
 				c.getField(field).setBoolean(config, value);
 				c.getMethod("save").invoke(null);
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+		});
+	}
+
+	/** A spot near the origin under a storm cell (asks the renderer), or null. */
+	private static int[] findRain(ClientGameTestContext context) {
+		return context.computeOnClient(mc -> {
+			try {
+				Class<?> c = Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer");
+				java.lang.reflect.Method rain = c.getMethod("cloudRainAt", double.class, double.class);
+				int[] best = null;
+				double bestDistance = Double.MAX_VALUE;
+				for (int z = -900; z <= 900; z += 16) {
+					for (int x = -900; x <= 900; x += 16) {
+						if ((Float) rain.invoke(null, (double) x, (double) z) >= 0.7F) {
+							// Prefer the middle of a cell: rain all around the four neighbours too.
+							boolean inside = (Float) rain.invoke(null, x + 48.0, (double) z) >= 0.7F && (Float) rain.invoke(null, x - 48.0, (double) z) >= 0.7F
+								&& (Float) rain.invoke(null, (double) x, z + 48.0) >= 0.7F && (Float) rain.invoke(null, (double) x, z - 48.0) >= 0.7F;
+							double distance = Math.hypot(x, z);
+							if (inside && distance < bestDistance) {
+								bestDistance = distance;
+								best = new int[]{x, z};
+							}
+						}
+					}
+				}
+
+				return best;
 			} catch (ReflectiveOperationException e) {
 				throw new RuntimeException(e);
 			}

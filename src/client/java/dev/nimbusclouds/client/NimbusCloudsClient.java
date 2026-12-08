@@ -7,6 +7,7 @@ import dev.nimbusclouds.client.compat.DistantHorizonsCompat;
 import dev.nimbusclouds.client.render.NimbusCloudRenderer;
 import dev.nimbusclouds.client.render.NimbusPipelines;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
+import dev.nimbusclouds.client.weather.LocalWeather;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -23,6 +24,7 @@ public final class NimbusCloudsClient implements ClientModInitializer {
 		ClientChunkEvents.CHUNK_LOAD.register(TerrainHeightCache.INSTANCE::onChunkLoad);
 		ClientTickEvents.END_CLIENT_TICK.register(TerrainHeightCache.INSTANCE::onEndTick);
 		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> DistantHorizonsCompat.update(NimbusCloudRenderer.enabled()));
+		ClientTickEvents.END_CLIENT_TICK.register(LocalWeather::tick);
 
 		// /nimbusclouds opens the settings screen, for players without Mod Menu.
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(

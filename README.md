@@ -29,6 +29,9 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
   |---|---|
   | ![](docs/screenshots/far_clouds.png) | ![](docs/screenshots/far_clouds_off.png) |
 - **Sombra das nuvens na luz:** quando uma nuvem passa na frente do sol (ou da lua), a luz do céu escurece aos poucos, com borda suave. É só visual: o nível de luz do jogo (geração de mobs, plantas) não muda.
+- **Clima localizado:** com o tempo limpo, chove embaixo das células de tempestade e das torres mais altas, e só ali (chuva, respingos e som). Quando o servidor faz chover, chove em todo lugar como no vanilla. Em qualquer caso a chuva começa na base das nuvens: acima delas não chove. É tudo no cliente, então funciona em qualquer servidor e não muda o mundo (plantações, caldeirões, mobs).
+
+  ![](docs/screenshots/local_rain.png)
 - **Células de tempestade:** torres altas e escuras que andam com o vento. Com chuva há mais cobertura, e com trovoada há mais tempestades.
 - Funciona com os dois modos de transparência do 26.3, o OIT e o clássico, e respeita as opções vanilla "Nuvens" (Desligadas/Rápidas/Detalhadas) e "Distância das nuvens".
 - Se acontecer algum erro no renderizador, o mod volta sozinho para as nuvens vanilla em vez de travar o jogo.
@@ -75,6 +78,7 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Opacidade | 100% | |
 | Células de tempestade / frequência | ligado / 35% | |
 | Nuvens escurecem a luz do sol | ligado | Sombra das nuvens na luz do céu (só visual) |
+| Chuva sob nuvens de chuva | ligado | Clima localizado (veja acima). Desligado, só a regra de não chover acima das nuvens continua |
 | Nuvens desviam do terreno | ligado | Subir sobre morros e se abrir em volta de picos e construções |
 | Nuvens médias (altocúmulos) | 30% | Cobertura da camada média; aumenta com chuva. 0 desliga |
 | Nuvens altas (cirros) | 40% | Cobertura dos cirros; diminui com chuva. 0 desliga |
@@ -111,5 +115,5 @@ As imagens ficam em `build/run/clientGameTest/screenshots/`.
 ## Ainda não implementado
 
 - Sombras das nuvens no chão e feixes de luz (precisam mexer no shader de terreno).
-- Chuva só embaixo das tempestades. Hoje o clima continua global como no vanilla; as tempestades são só visuais.
+- Chuva local de verdade no servidor (encher caldeirões, apagar fogo): hoje o clima localizado é só visual.
 - Nuvens do Nimbus com shader packs do Iris e nuvens respeitando a profundidade do terreno distante do Distant Horizons (ver [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md)).

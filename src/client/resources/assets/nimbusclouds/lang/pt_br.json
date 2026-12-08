@@ -26,5 +26,6 @@
 	"nimbusclouds.config.farDistance": "Nuvens distantes",
 	"nimbusclouds.config.farDistance.off": "Desligado",
 	"nimbusclouds.config.farDistance.auto": "segue DH/Voxy",
-	"nimbusclouds.config.cloudShade": "Nuvens escurecem a luz do sol"
+	"nimbusclouds.config.cloudShade": "Nuvens escurecem a luz do sol",
+	"nimbusclouds.config.localWeather": "Chuva sob nuvens de chuva"
 }

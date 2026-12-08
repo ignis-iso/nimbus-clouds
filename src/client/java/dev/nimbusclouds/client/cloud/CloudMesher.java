@@ -60,8 +60,16 @@ public final class CloudMesher {
 	 */
 	public record Mesh(
 		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, byte[] faces, int faceCount, FlowGrid flow, int flowOffset,
-		int byteLength, TerrainContext terrain, long[] masks
+		int byteLength, TerrainContext terrain, long[] masks, byte[] storms
 	) {
+		/** Storm level of a column, 0..3, relative to the mesh centre (0 outside the mesh). */
+		public int storm(int dx, int dz) {
+			int size = 2 * this.radius + 3;
+			int x = dx + this.radius + 1;
+			int z = dz + this.radius + 1;
+			return x < 0 || z < 0 || x >= size || z >= size ? 0 : this.storms[x + z * size];
+		}
+
 		/** The filled layers of a column, relative to the mesh centre (0 outside the mesh). */
 		public long column(int dx, int dz) {
 			int size = 2 * this.radius + 3;
@@ -210,7 +218,7 @@ public final class CloudMesher {
 			flow.writeBytes(faces, flowOffset);
 		}
 
-		return new Mesh(shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks);
+		return new Mesh(shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks, grid.storms);
 	}
 
 	private static void emitColumn(Grid grid, FaceWriter out, int dx, int dz, float[] light) {

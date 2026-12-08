@@ -233,6 +233,57 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		return enabled() ? INSTANCE.skyShade : 1.0F;
 	}
 
+	/**
+	 * How hard it rains under the low clouds at a world column, 0..1: storm cells pour, the tallest
+	 * towers give showers, everything else is dry. 0 when Nimbus is off or has no clouds yet.
+	 */
+	public static float cloudRainAt(double worldX, double worldZ) {
+		if (!enabled()) {
+			return 0.0F;
+		}
+
+		Layer low = INSTANCE.layers[CloudKind.CUMULUS.ordinal()];
+		CloudMesher.Mesh m = low.mesh;
+		int[] cell = low.cellAt(worldX, worldZ);
+		if (m == null || cell == null) {
+			return 0.0F;
+		}
+
+		long column = m.column(cell[0], cell[1]);
+		if (column == 0L) {
+			return 0.0F;
+		}
+
+		int storm = m.storm(cell[0], cell[1]);
+		if (storm > 0) {
+			return Math.min(1.0F, 0.4F + 0.3F * storm);
+		}
+
+		double top = (64 - Long.numberOfLeadingZeros(column)) * m.shape().cellHeight();
+		return top > m.shape().thickness() * 1.5 ? 0.4F : 0.0F;
+	}
+
+	/**
+	 * Height of the cloud base over a world column: rain starts there, not above. Where there is no
+	 * cloud, the base of the cloud level. NaN when Nimbus is off or has no clouds yet.
+	 */
+	public static double cloudBaseAt(double worldX, double worldZ) {
+		if (!enabled()) {
+			return Double.NaN;
+		}
+
+		Layer low = INSTANCE.layers[CloudKind.CUMULUS.ordinal()];
+		CloudMesher.Mesh m = low.mesh;
+		int[] cell = low.cellAt(worldX, worldZ);
+		if (m == null || cell == null) {
+			return Double.NaN;
+		}
+
+		long column = m.column(cell[0], cell[1]);
+		int lowest = column == 0L ? 0 : Long.numberOfTrailingZeros(column);
+		return low.base + lowest * m.shape().cellHeight();
+	}
+
 	private void updateSkyShade(NimbusConfig config, LightState light, Vec3 cameraPos, float rain) {
 		float target = 1.0F;
 		if (config.cloudShade) {
@@ -597,6 +648,19 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			this.insideFaces = 0;
 		}
 
+		/** Mesh column under a world position, as {x, z} relative to the mesh centre; null without a mesh. */
+		int @Nullable [] cellAt(double worldX, double worldZ) {
+			CloudMesher.Mesh m = this.mesh;
+			if (m == null) {
+				return null;
+			}
+
+			int cw = m.shape().cellWidth();
+			return new int[]{
+				(int) Math.floor((worldX + this.spaceOffsetX) / cw) - m.centerX(), (int) Math.floor((worldZ + this.spaceOffsetZ) / cw) - m.centerZ()
+			};
+		}
+
 		/**
 		 * How much light gets through this level from the given direction, 0..1: a few rays from
 		 * around the camera march through the voxels (a soft edge, like a penumbra).
@@ -756,7 +820,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			levels.append(levels.isEmpty() ? "" : ",").append(layer.describe());
 		}
 
-		return String.format(Locale.ROOT, "shade=%.2f ", this.skyShade) + "faces=" + low.meshFaces + " inside=" + low.insideFaces + " inCloud=" + low.cameraInsideCloud
+		return String.format(Locale.ROOT, "shade=%.2f localRain=%.2f ", this.skyShade, dev.nimbusclouds.client.weather.LocalWeather.debugLocalRain()) + "faces=" + low.meshFaces + " inside=" + low.insideFaces + " inCloud=" + low.cameraInsideCloud
 			+ String.format(Locale.ROOT, "/%.2f", low.insideAmount) + " pending=" + (low.pending != null) + " failed=" + this.failed
 			+ " levels=" + levels
 			+ (m == null ? " mesh=none" : " center=" + m.centerX() + "," + m.centerZ() + " radius=" + m.radius() + " shape=" + m.shape())

@@ -5,7 +5,9 @@
 	"client": [
 		"BiomeManagerAccessor",
 		"CloudRendererMixin",
-		"LightmapRenderStateExtractorMixin"
+		"ClientLevelMixin",
+		"LightmapRenderStateExtractorMixin",
+		"WeatherEffectRendererMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
