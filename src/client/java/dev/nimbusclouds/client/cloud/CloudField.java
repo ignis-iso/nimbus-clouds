@@ -85,6 +85,7 @@ public final class CloudField {
 		// Terrain is fixed in the world while the clouds drift: look it up where this column is right now.
 		double ground = TerrainGrid.UNKNOWN;
 		double hills = TerrainGrid.UNKNOWN;
+		double massif = TerrainGrid.UNKNOWN;
 		double ring = 0.0;
 		double nearPeak = 0.0;
 		if (terrain != null) {
@@ -93,7 +94,7 @@ public final class CloudField {
 			if (terrain.obstacles() != null) {
 				terrain.obstacles().sample(worldX, worldZ, scratch, 5);
 				double distance = scratch[5];
-				// Terrain is known per chunk: a ragged edge hides the 16-block grid.
+				// The massif is smooth and coarse: a ragged edge keeps the opening from looking drawn.
 				double edge = TerrainContext.CLEARANCE + 10.0 * (1.0 + this.stormNoise.noise2(worldX / 22.0, worldZ / 22.0));
 				if (distance < edge) {
 					if (stormOut != null) {
@@ -114,8 +115,10 @@ public final class CloudField {
 				}
 			}
 
-			ground = terrain.grid().height(worldX, worldZ);
+			// Small things (trees, buildings) only carve; a ragged clearance hides the 4-block cells.
+			ground = terrain.grid().carveHeight(worldX, worldZ) + 3.0 * this.stormNoise.noise2(worldX / 9.0, worldZ / 9.0);
 			hills = terrain.grid().liftHeight(worldX, worldZ);
+			massif = terrain.grid().massifHeight(worldX, worldZ);
 		}
 
 		double macro = this.coverageNoise.fbm2(bx / 3000.0 + 311.7, bz / 3000.0 - 73.3, t * 0.15, 2);
@@ -135,9 +138,10 @@ public final class CloudField {
 
 		strength += s.convergence() * 2.5 * compression;
 		if (terrain != null) {
-			// Squeezed air around a peak makes a denser rim; hills just below the base grow cloud caps.
+			// Squeezed air around a peak makes a denser rim; big hills just below the base grow cloud caps.
+			// Only the massif counts: a building must not grow a tower of cloud over itself.
 			strength += 0.25 * ring - 0.7 * nearPeak;
-			strength += 0.35 * smoothstep(terrain.baseY() - 56.0, terrain.baseY() - 6.0, ground);
+			strength += 0.3 * smoothstep(terrain.baseY() - 56.0, terrain.baseY() - 6.0, massif);
 		}
 
 		if (stormOut != null) {

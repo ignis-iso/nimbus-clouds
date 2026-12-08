@@ -5,6 +5,14 @@ import java.util.Arrays;
 /**
  * Immutable snapshot of terrain heights around one cloud mesh, in world coordinates: the highest
  * block of every 4×4-block cell. Built on the client thread, read by the mesher threads.
+ *
+ * <p>Two scales are derived from it, because clouds react to them differently:
+ * <ul>
+ *   <li>the <b>massif</b>: chunk averages smoothed over 3×3 chunks. Only mountains and big hills
+ *   register here; the cloud deck climbs over them, caps them and parts around their peaks;</li>
+ *   <li>the <b>carve</b> heights: the fine cells grown by one cell. Clouds only ever lose voxels
+ *   to them (trees, houses, towers), they never grow or rise because of them.</li>
+ * </ul>
  */
 public final class TerrainGrid {
 	/** Height used where the client has never seen the ground: far below any cloud. */
@@ -13,8 +21,8 @@ public final class TerrainGrid {
 	static final int CELLS_PER_CHUNK = 4;
 	/** Size of a cell, in blocks. */
 	private static final float CELL = 16.0F / CELLS_PER_CHUNK;
-	/** The smoothed heights for {@link #liftHeight} use whole chunks: the deck rises over hills, not over trees. */
-	private static final float LIFT_CELL = 16.0F;
+	/** The massif and lift fields use whole chunks. */
+	private static final float CHUNK = 16.0F;
 	/** How fast the smoothed height falls off away from a hill, in blocks per block. */
 	private static final float LIFT_SLOPE = 0.8F;
 
@@ -22,7 +30,9 @@ public final class TerrainGrid {
 	private final int originZ;
 	private final int side;
 	private final float[] heights;
-	/** Chunk maxima spread out as gentle cones, so the cloud deck starts rising before it reaches a hill. */
+	private volatile float[] carve = new float[0];
+	private volatile float[] massif = new float[0];
+	/** Massif spread out as gentle cones, so the cloud deck starts rising before it reaches a hill. */
 	private volatile float[] lift = new float[0];
 
 	TerrainGrid(int originX, int originZ, int side, float[] heights) {
@@ -33,29 +43,77 @@ public final class TerrainGrid {
 	}
 
 	/**
-	 * Prepares {@link #liftHeight}. Costs a few ms, so it runs on the mesher thread.
+	 * Derives the carve, massif and lift fields. Costs a few ms, so it runs on the mesher thread.
 	 *
 	 * @param ceiling highest the deck can climb: taller ground counts as this tall, so the slope always fades out
 	 */
-	synchronized void computeLift(float ceiling) {
+	synchronized void prepare(float ceiling) {
 		if (this.lift.length > 0 || this.side == 0) {
 			return;
 		}
 
-		int chunks = this.side / CELLS_PER_CHUNK;
-		float[] maxima = new float[chunks * chunks];
-		Arrays.fill(maxima, UNKNOWN);
-		for (int j = 0; j < this.side; j++) {
-			for (int i = 0; i < this.side; i++) {
-				int k = i / CELLS_PER_CHUNK + j / CELLS_PER_CHUNK * chunks;
-				maxima[k] = Math.max(maxima[k], Math.min(ceiling, this.heights[i + j * this.side]));
+		int n = this.side;
+		float[] carve = new float[n * n];
+		for (int j = 0; j < n; j++) {
+			for (int i = 0; i < n; i++) {
+				float best = UNKNOWN;
+				for (int dj = Math.max(0, j - 1); dj <= Math.min(n - 1, j + 1); dj++) {
+					for (int di = Math.max(0, i - 1); di <= Math.min(n - 1, i + 1); di++) {
+						best = Math.max(best, this.heights[di + dj * n]);
+					}
+				}
+
+				carve[i + j * n] = best;
+			}
+		}
+
+		int chunks = n / CELLS_PER_CHUNK;
+		float[] mean = new float[chunks * chunks];
+		for (int cj = 0; cj < chunks; cj++) {
+			for (int ci = 0; ci < chunks; ci++) {
+				float sum = 0.0F;
+				int known = 0;
+				for (int c = 0; c < CELLS_PER_CHUNK * CELLS_PER_CHUNK; c++) {
+					float h = this.heights[ci * CELLS_PER_CHUNK + c % CELLS_PER_CHUNK + (cj * CELLS_PER_CHUNK + c / CELLS_PER_CHUNK) * n];
+					if (h > UNKNOWN) {
+						sum += h;
+						known++;
+					}
+				}
+
+				mean[ci + cj * chunks] = known > 0 ? sum / known : UNKNOWN;
+			}
+		}
+
+		float[] massif = new float[mean.length];
+		for (int cj = 0; cj < chunks; cj++) {
+			for (int ci = 0; ci < chunks; ci++) {
+				float sum = 0.0F;
+				float weights = 0.0F;
+				for (int dj = -1; dj <= 1; dj++) {
+					for (int di = -1; di <= 1; di++) {
+						int x = ci + di;
+						int z = cj + dj;
+						if (x >= 0 && z >= 0 && x < chunks && z < chunks && mean[x + z * chunks] > UNKNOWN) {
+							float w = (di == 0 ? 2.0F : 1.0F) * (dj == 0 ? 2.0F : 1.0F);
+							sum += mean[x + z * chunks] * w;
+							weights += w;
+						}
+					}
+				}
+
+				massif[ci + cj * chunks] = mean[ci + cj * chunks] > UNKNOWN && weights > 0.0F ? sum / weights : UNKNOWN;
 			}
 		}
 
 		// Max-minus-distance in two passes (like a chamfer distance transform): every chunk ends up
 		// as tall as the highest cone of slope LIFT_SLOPE standing on any chunk.
-		float[] lift = maxima;
-		float straight = LIFT_SLOPE * LIFT_CELL;
+		float[] lift = new float[massif.length];
+		for (int k = 0; k < lift.length; k++) {
+			lift[k] = Math.min(ceiling, massif[k]);
+		}
+
+		float straight = LIFT_SLOPE * CHUNK;
 		float diagonal = straight * 1.4142F;
 		int s = chunks;
 		for (int j = 0; j < s; j++) {
@@ -78,6 +136,8 @@ public final class TerrainGrid {
 			}
 		}
 
+		this.carve = carve;
+		this.massif = massif;
 		this.lift = lift;
 	}
 
@@ -99,14 +159,19 @@ public final class TerrainGrid {
 		return this.side == 0;
 	}
 
-	/** Highest ground near this point (interpolated between 4-block cells). */
-	public float height(double worldX, double worldZ) {
-		return bilinear(this.heights, this.side, CELL, this.originX, this.originZ, worldX, worldZ);
+	/** Highest block near this point, grown by one cell: clouds keep clear of it. */
+	public float carveHeight(double worldX, double worldZ) {
+		return bilinear(this.carve, this.side, CELL, this.originX, this.originZ, worldX, worldZ);
 	}
 
-	/** Ground smoothed over whole chunks and spread outwards: the height the cloud deck should clear. */
+	/** Large-scale terrain (mountains, big hills), without buildings or trees. */
+	public float massifHeight(double worldX, double worldZ) {
+		return bilinear(this.massif, this.side / CELLS_PER_CHUNK, CHUNK, this.originX, this.originZ, worldX, worldZ);
+	}
+
+	/** Massif spread outwards: the height the cloud deck should clear. */
 	public float liftHeight(double worldX, double worldZ) {
-		return bilinear(this.lift, this.side / CELLS_PER_CHUNK, LIFT_CELL, this.originX, this.originZ, worldX, worldZ);
+		return bilinear(this.lift, this.side / CELLS_PER_CHUNK, CHUNK, this.originX, this.originZ, worldX, worldZ);
 	}
 
 	private static float bilinear(float[] values, int side, float cell, int originX, int originZ, double worldX, double worldZ) {
@@ -131,7 +196,8 @@ public final class TerrainGrid {
 	}
 
 	/**
-	 * Distance field to every cell taller than {@code level}: clouds part around those peaks.
+	 * Distance field to every place where the massif is taller than {@code level}: clouds part around those peaks.
+	 * Call after {@link #prepare}.
 	 *
 	 * @return null when nothing is that tall
 	 */
@@ -141,7 +207,9 @@ public final class TerrainGrid {
 		float[] dist = new float[n];
 		boolean any = false;
 		for (int k = 0; k < n; k++) {
-			boolean blocked = this.heights[k] > level;
+			double x = this.originX + (k % this.side + 0.5) * CELL;
+			double z = this.originZ + (k / this.side + 0.5) * CELL;
+			boolean blocked = this.massifHeight(x, z) > level;
 			dist[k] = blocked ? 0.0F : far;
 			any |= blocked;
 		}

@@ -26,7 +26,7 @@ public record TerrainContext(
 	/** Call on the mesher thread: computes the smoothed heights and the distance field. */
 	public static TerrainContext create(TerrainGrid grid, double windOffsetX, double windOffsetZ, double baseY, double thickness) {
 		double maxLift = Math.max(24.0, thickness * 0.6);
-		grid.computeLift((float) (baseY + maxLift + CLEARANCE));
+		grid.prepare((float) (baseY + maxLift + CLEARANCE));
 		return new TerrainContext(grid, grid.obstacles((float) (baseY + maxLift)), windOffsetX, windOffsetZ, baseY, maxLift);
 	}
 

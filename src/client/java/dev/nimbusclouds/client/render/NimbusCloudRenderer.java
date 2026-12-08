@@ -505,7 +505,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 					rgb = bottom > 0 ? (v << 16 | v << 8 | v / 3) : (v << 16 | v << 8 | v);
 				}
 
-				if (m.terrain() != null && m.terrain().grid().height(worldX, worldZ) > m.terrain().baseY() - 6.0) {
+				if (m.terrain() != null && m.terrain().grid().carveHeight(worldX, worldZ) > m.terrain().baseY() - 6.0) {
 					rgb = (rgb >> 1 & 0x7F7F7F) + 0x800000;
 				}
 
