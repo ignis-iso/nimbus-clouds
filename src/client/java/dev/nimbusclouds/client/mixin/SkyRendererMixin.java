@@ -46,6 +46,14 @@ abstract class SkyRendererMixin {
 	@Inject(method = "extractRenderState", at = @At("TAIL"))
 	private void nimbusclouds$prepareSkyDisc(ClientLevel level, float partialTicks, Camera camera, SkyRenderState state, CallbackInfo ci) {
 		boolean clouds = Minecraft.getInstance().options.cloudStatus().get() != CloudStatus.OFF;
-		SkyHorizon.prepare(clouds ? NimbusCloudRenderer.skyDip() : 0.0F);
+		float dip = clouds ? NimbusCloudRenderer.skyDip() : 0.0F;
+		SkyHorizon.prepare(dip);
+		// The fog band below the horizon sinks by the same angle (only in the open air: under water
+		// and below the world it is something else).
+		if (dip >= 0.002F && state.hasSkyOccluder && state.occluderStartAngle == -1.0F) {
+			float degrees = (float) Math.toDegrees(Math.atan(dip));
+			state.occluderStartAngle -= degrees;
+			state.occluderEndAngle -= degrees;
+		}
 	}
 }
