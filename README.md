@@ -1,6 +1,6 @@
 # Nimbus Clouds
 
-Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa estar no cliente: funciona em qualquer servidor, inclusive vanilla.
+Mod de nuvens volumétricas para **Minecraft 26.3 e 26.4** com **Fabric** (um jar para cada versão). Só precisa estar no cliente: funciona em qualquer servidor, inclusive vanilla.
 
 ![Dia, ao nível das nuvens](docs/screenshots/day_level.png)
 ![Pôr do sol visto de cima](docs/screenshots/sunset_above.png)
@@ -49,20 +49,22 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
 
   ![](docs/screenshots/local_rain.png)
 - **Células de tempestade:** torres altas e escuras que andam com o vento. Com chuva há mais cobertura, e com trovoada há mais tempestades.
-- Funciona com os dois modos de transparência do 26.3, o OIT e o clássico, e respeita as opções vanilla "Nuvens" (Desligadas/Rápidas/Detalhadas) e "Distância das nuvens".
+- Funciona com os dois modos de transparência do jogo, o melhorado (OIT) e o clássico, e respeita as opções vanilla "Nuvens" (Desligadas/Rápidas/Detalhadas) e "Distância das nuvens".
 - Se acontecer algum erro no renderizador, o mod volta sozinho para as nuvens vanilla em vez de travar o jogo.
 
 ## Instalação
 
-1. Instale o Fabric Loader (0.20.1 ou mais novo) para o Minecraft 26.3.
+1. Instale o Fabric Loader (0.20.1 ou mais novo) para o Minecraft 26.3 ou 26.4, com Java 25.
 2. Coloque na pasta `mods`:
-   - `nimbus-clouds-0.1.0.jar`
-   - o [Fabric API](https://modrinth.com/mod/fabric-api) para 26.3
+   - o jar da sua versão do jogo: `nimbus-clouds-<versão>+26.3.jar` ou `nimbus-clouds-<versão>+26.4.jar`
+   - o [Fabric API](https://modrinth.com/mod/fabric-api) da mesma versão do jogo
    - o [Mod Menu](https://modrinth.com/mod/modmenu), que é opcional e só adiciona o botão de configurações
 
 O mod é nativo de Fabric, então **não precisa do Kilt**.
 
 ## Outros mods de renderização
+
+O que segue foi testado no 26.3. No 26.4, por enquanto, só existe o Sodium; Iris, Distant Horizons, Voxy e Mod Menu ainda não saíram para ele (o Nimbus já está pronto para eles, mas sem teste).
 
 Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 
@@ -115,7 +117,7 @@ Requer JDK 25 ou mais novo.
 ./gradlew build
 ```
 
-O jar sai em `build/libs/nimbus-clouds-<versão>.jar`.
+O jar sai em `build/libs/nimbus-clouds-<versão>.jar`. A branch `main` é a do 26.3; a do 26.4 fica na branch `mc26.4`, que só muda o necessário para a API nova do jogo.
 
 Para o teste automático, que abre o jogo, cria um mundo e tira screenshots das nuvens:
 
