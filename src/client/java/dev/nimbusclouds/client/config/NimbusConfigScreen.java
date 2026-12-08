@@ -59,6 +59,7 @@ public final class NimbusConfigScreen extends Screen {
 		this.add(toggle("stratosphericClouds", c.stratosphericClouds, v -> c.stratosphericClouds = v));
 		this.add(toggle("cloudShade", c.cloudShade, v -> c.cloudShade = v));
 		this.add(toggle("localWeather", c.localWeather, v -> c.localWeather = v));
+		this.add(toggle("shaderPackClouds", c.shaderPackClouds, v -> c.shaderPackClouds = v));
 
 		int bottom = this.height - 28;
 		this.layoutOptions(bottom - 4);
@@ -140,7 +141,8 @@ public final class NimbusConfigScreen extends Screen {
 		super.extractRenderState(graphics, mouseX, mouseY, a);
 		graphics.centeredText(this.font, this.title, this.width / 2, this.top - 18, 0xFFFFFFFF);
 		if (IrisCompat.shaderPackInUse()) {
-			graphics.centeredText(this.font, Component.translatable("nimbusclouds.config.shaderPackActive"), this.width / 2, this.height - 40, 0xFFFFCC66);
+			String key = NimbusConfig.get().shaderPackClouds ? "nimbusclouds.config.shaderPackOverlay" : "nimbusclouds.config.shaderPackActive";
+			graphics.centeredText(this.font, Component.translatable(key), this.width / 2, this.height - 40, 0xFFFFCC66);
 		}
 	}
 

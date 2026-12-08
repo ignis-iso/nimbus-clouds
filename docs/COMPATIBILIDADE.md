@@ -22,6 +22,17 @@ As recomendações 1 do Iris e 1 e 2 do DH foram implementadas, assim como a lib
 - Continua em aberto: o terreno distante do DH cobre as nuvens quando visto de cima (recomendação 3 do DH) e
   o alcance das nuvens (recomendação 4).
 
+- **Shader packs, desde a versão seguinte à 0.1.0:** a recomendação 3 virou outra solução. O Nimbus não tenta
+  mais passar pelo Iris. Ele desenha depois que o pack termina o quadro (início de `GameRenderer.render3dHud`,
+  quando o passe final do pack já rodou e a profundidade do mundo e a projeção ainda estão lá), no alvo
+  principal, com teste de profundidade. Quando o pack força as nuvens para `OFF`, o próprio Nimbus prepara a
+  malha nesse ponto, usando a opção de nuvens do jogador (`options.cloudStatus()`), não a efetiva.
+  **[medido]** com Iris 1.12.3 + Sodium 0.9.4: Miniature 2.19 e MakeUp Ultra Fast 9.6b mostram as nuvens do
+  Nimbus, e um pilar de pedra entre a câmera e as nuvens as esconde corretamente. O log não tem mais o aviso
+  `Skipping TRANSLUCENT draw`. Limites: as nuvens não recebem a iluminação, a neblina nem o tonemapping do pack,
+  e packs com nuvens próprias continuam desenhando as deles. Complementary, BSL, Bliss, Solas e Photon ainda
+  não foram testados.
+
 Para repetir: `./gradlew runClient -Pcompat=sodium,iris,dh` monta o jogo com esses mods (versões em
 `gradle.properties`).
 

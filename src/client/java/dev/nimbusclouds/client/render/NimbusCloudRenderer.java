@@ -1,6 +1,7 @@
 package dev.nimbusclouds.client.render;
 
 import com.mojang.blaze3d.buffers.Std140Builder;
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
@@ -23,12 +24,14 @@ import dev.nimbusclouds.client.terrain.TerrainContext;
 import dev.nimbusclouds.client.terrain.TerrainGrid;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
 import java.util.Arrays;
-import java.util.stream.Stream;
 import java.util.Comparator;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.Stream;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -36,6 +39,7 @@ import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.oit.OitRenderPassProvider;
 import net.minecraft.client.renderer.oit.OitStage;
+import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.attribute.EnvironmentAttributeProbe;
 import net.minecraft.world.attribute.EnvironmentAttributes;
@@ -95,6 +99,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** Layers sorted farthest first, so translucent levels blend in the right order. */
 	private final Layer[] drawOrder = this.layers.clone();
 	private boolean failed;
+	/** Vanilla asked for the clouds this frame (with a shader pack, it may not). */
+	private boolean preparedThisFrame;
 	/** Eased sky-light multiplier under the clouds, 1 in the open. */
 	private volatile float skyShade = 1.0F;
 	private long lastShadeNanos = System.nanoTime();
@@ -104,9 +110,55 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private NimbusCloudRenderer() {
 	}
 
-	/** Whether Nimbus should draw the clouds right now (setting on, no failure, no shader pack). */
+	/**
+	 * Whether Nimbus handles the clouds right now: setting on, no failure, and either no shader pack
+	 * or the "clouds with shader packs" setting on.
+	 */
 	public static boolean enabled() {
-		return NimbusConfig.get().enabled && !INSTANCE.failed && !IrisCompat.shaderPackInUse();
+		NimbusConfig config = NimbusConfig.get();
+		return config.enabled && !INSTANCE.failed && (config.shaderPackClouds || !IrisCompat.shaderPackInUse());
+	}
+
+	/** A shader pack is active: Nimbus draws after the pack instead of inside the world passes. */
+	public static boolean overShaderPack() {
+		return IrisCompat.shaderPackInUse();
+	}
+
+	/**
+	 * Draws the clouds over a shader pack's finished frame, depth-tested against the world. Packs that
+	 * switch clouds off stop vanilla from preparing them, so they are prepared here when needed.
+	 */
+	public static void renderOverShaderPack(LevelRenderState state, RenderTarget target) {
+		NimbusCloudRenderer self = INSTANCE;
+		boolean prepared = self.preparedThisFrame;
+		self.preparedThisFrame = false;
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.level == null || !overShaderPack() || !active()) {
+			return;
+		}
+
+		// The player's own cloud setting (Iris reports OFF for packs that draw their own clouds).
+		CloudStatus status = minecraft.options.cloudStatus().get();
+		if (status == CloudStatus.OFF || ARGB.alpha(state.cloudColor) == 0) {
+			return;
+		}
+
+		if (!prepared) {
+			self.prepare(
+				state.cloudColor, status, state.cloudHeight, minecraft.options.cloudRange().get(), state.cameraRenderState.pos, state.gameTime,
+				state.worldPartialTicks
+			);
+		}
+
+		if (!self.hasSomethingToDraw()) {
+			return;
+		}
+
+		try (RenderPass renderPass = RenderSystem.getDevice()
+				.createCommandEncoder()
+				.createRenderPass(() -> "Nimbus Clouds over shader pack", target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
+			self.render(renderPass);
+		}
 	}
 
 	/**
@@ -142,6 +194,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		final int color, final CloudStatus cloudStatus, final float bottomY, final int range, final Vec3 cameraPos, final long gameTime, final float partialTicks
 	) {
 		this.lastPrepareNanos = System.nanoTime();
+		this.preparedThisFrame = true;
 		try {
 			this.doPrepare(color, cloudStatus, bottomY, range, cameraPos, gameTime, partialTicks);
 		} catch (RuntimeException e) {

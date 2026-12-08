@@ -51,7 +51,11 @@ O mod é nativo de Fabric, então **não precisa do Kilt**.
 Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 
 - **Sodium:** funciona sem ajustes.
-- **Iris:** sem shader pack, funciona normalmente. Com um shader pack ativo, o Nimbus se desliga sozinho e libera a memória, e as nuvens ficam por conta do pack (o Iris não sabe desenhar o pipeline próprio do Nimbus). A tela de configurações avisa quando isso acontece.
+- **Iris:** sem shader pack, funciona normalmente. Com shader pack, o Nimbus desenha as nuvens **por cima da imagem pronta do pack**, escondidas atrás do terreno pela profundidade da cena. A chuva localizada e a sombra das nuvens continuam funcionando. As nuvens do Nimbus não recebem a iluminação do pack, e packs com nuvens próprias (a maioria dos packs volumétricos) as desenham junto: desligue as nuvens do pack nas opções dele, ou desligue "Nuvens do Nimbus com shader pack" para deixar só as do pack. Testado com Miniature 2.19 e MakeUp Ultra Fast 9.6b.
+
+  | Miniature | MakeUp Ultra Fast (com as nuvens do próprio pack ligadas) |
+  |---|---|
+  | ![](docs/screenshots/shaderpack_miniature.png) | ![](docs/screenshots/shaderpack_makeup.png) |
 - **Distant Horizons:** o Nimbus impede que o DH desligue a opção "Nuvens" do jogo e desliga as nuvens do próprio DH enquanto estiver ativo, sem alterar a configuração salva do DH. As nuvens distantes acompanham a distância de renderização do DH. Se uma sessão anterior com o DH já tiver desligado a opção "Nuvens", ligue-a de novo nas opções de vídeo. Limitação conhecida: olhando de cima, o terreno distante do DH ainda aparece na frente das nuvens.
 - **Voxy:** funciona (testado com Voxy 0.2.20-beta e Sodium 0.9.2), e as nuvens distantes acompanham a distância de renderização dele. Hoje não existe combinação de versões de Voxy e Iris que funcione junta no 26.3.
 
@@ -79,6 +83,7 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Células de tempestade / frequência | ligado / 35% | |
 | Nuvens escurecem a luz do sol | ligado | Sombra das nuvens na luz do céu (só visual) |
 | Chuva sob nuvens de chuva | ligado | Clima localizado (veja acima). Desligado, só a regra de não chover acima das nuvens continua |
+| Nuvens do Nimbus com shader pack | ligado | Desenhar as nuvens do Nimbus por cima do shader pack. Desligado, o pack cuida das nuvens |
 | Nuvens desviam do terreno | ligado | Subir sobre morros e se abrir em volta de picos e construções |
 | Nuvens médias (altocúmulos) | 30% | Cobertura da camada média; aumenta com chuva. 0 desliga |
 | Nuvens altas (cirros) | 40% | Cobertura dos cirros; diminui com chuva. 0 desliga |
@@ -116,4 +121,4 @@ As imagens ficam em `build/run/clientGameTest/screenshots/`.
 
 - Sombras das nuvens no chão e feixes de luz (precisam mexer no shader de terreno).
 - Chuva local de verdade no servidor (encher caldeirões, apagar fogo): hoje o clima localizado é só visual.
-- Nuvens do Nimbus com shader packs do Iris e nuvens respeitando a profundidade do terreno distante do Distant Horizons (ver [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md)).
+- Nuvens do Nimbus com a iluminação e a neblina do shader pack, e nuvens respeitando a profundidade do terreno distante do Distant Horizons (ver [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md)).

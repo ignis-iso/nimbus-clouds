@@ -7,8 +7,9 @@ import org.slf4j.Logger;
 
 /**
  * Iris support. A shader pack replaces the program of every render pipeline it knows; ours is not
- * one of them, so Iris drops our draws. While a pack is active, Nimbus steps aside and vanilla
- * clouds come back for the pack to draw or replace. See docs/COMPATIBILIDADE.md.
+ * one of them, so Iris drops our draws inside the world passes. While a pack is active, Nimbus
+ * either draws over the pack's finished frame ({@code GameRendererMixin}) or, with the
+ * "clouds with shader packs" setting off, steps aside for the pack. See docs/COMPATIBILIDADE.md.
  */
 public final class IrisCompat {
 	private static final Logger LOGGER = LogUtils.getLogger();

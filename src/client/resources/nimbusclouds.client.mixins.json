@@ -5,6 +5,7 @@
 	"client": [
 		"BiomeManagerAccessor",
 		"CloudRendererMixin",
+		"GameRendererMixin",
 		"ClientLevelMixin",
 		"LightmapRenderStateExtractorMixin",
 		"WeatherEffectRendererMixin"

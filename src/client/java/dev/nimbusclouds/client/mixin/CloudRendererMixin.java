@@ -33,7 +33,11 @@ public abstract class CloudRendererMixin {
 	@Inject(method = "render(Lnet/minecraft/client/CloudStatus;Lcom/mojang/renderpearl/api/commands/RenderPass;)V", at = @At("HEAD"), cancellable = true)
 	private void nimbusclouds$render(CloudStatus cloudStatus, RenderPass renderPass, CallbackInfo ci) {
 		if (NimbusCloudRenderer.active()) {
-			NimbusCloudRenderer.INSTANCE.render(renderPass);
+			// With a shader pack the clouds are drawn later, over the pack's frame.
+			if (!NimbusCloudRenderer.overShaderPack()) {
+				NimbusCloudRenderer.INSTANCE.render(renderPass);
+			}
+
 			ci.cancel();
 		}
 	}
@@ -43,7 +47,10 @@ public abstract class CloudRendererMixin {
 		CloudStatus cloudStatus, OitStage stage, GpuTextureView mainDepthTextureView, OitRenderPassProvider.Parameters params, CallbackInfo ci
 	) {
 		if (NimbusCloudRenderer.active()) {
-			NimbusCloudRenderer.INSTANCE.renderOit(stage, mainDepthTextureView, params);
+			if (!NimbusCloudRenderer.overShaderPack()) {
+				NimbusCloudRenderer.INSTANCE.renderOit(stage, mainDepthTextureView, params);
+			}
+
 			ci.cancel();
 		}
 	}

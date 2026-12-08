@@ -66,6 +66,11 @@ public final class NimbusConfig {
 	 * server makes it rain, it rains everywhere as in vanilla. Rain never falls above the clouds.
 	 */
 	public boolean localWeather = true;
+	/**
+	 * With an Iris shader pack: draw Nimbus clouds over the pack's picture (true), or step aside and
+	 * leave the clouds to the pack (false).
+	 */
+	public boolean shaderPackClouds = true;
 	/** Visual only: sunlight (and moonlight) dims while a cloud passes in front of the sun. */
 	public boolean cloudShade = true;
 	/** Rare, very high nacreous clouds that shine in rainbow colours at sunrise and sunset. */
