@@ -20,7 +20,7 @@ layout(std140) uniform CloudInfo {
     vec4 LayerStyle;   // x: iridescence (nacreous clouds), y: soft shading (thin clouds lit through), z: distance over which haze builds up (the whole reach of this level), w: cloud level
     vec4 TerrainCut;   // terrain heights (CloudTerrain): xy corner of the grid relative to the camera, z camera y, w cells per side (0 = none)
     ivec4 StormGrid;   // grids over the column corners, y corners per side: x byte offset of the storm darkening, z of where the previous mesh left each corner (-1 = none)
-    vec4 Planet;       // x: how far clouds sink per square block of horizontal distance (the curve of the sky), yz: the mesh's centre cell
+    vec4 Planet;       // x: slope of the sky cone, yz: the mesh's centre cell, w: radius kept level around the camera
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -81,6 +81,14 @@ vec2 flowAt(vec2 cell) {
     return mix(a, b, f.y);
 }
 
+// The sky slopes down with distance like a shallow cone: level around the camera, then a bend
+// into a straight slope, so the farthest clouds touch the horizon. Planet.x: slope, Planet.w: level radius.
+float skyDrop(vec2 xz) {
+    float d = length(xz) - Planet.w;
+    float knee = max(Planet.w * 0.65, 1.0);
+    return Planet.x * (d <= 0.0 ? 0.0 : d < knee ? d * d / (2.0 * knee) : d - 0.5 * knee);
+}
+
 void main() {
     int quadVertex = gl_VertexIndex % 4;
     int base = (gl_VertexIndex / 4) * 8;
@@ -137,8 +145,7 @@ void main() {
         vec2 settle = vec2(float(fetchByte(b)), float(fetchByte(b + 1))) / 200.0;
         pos.xz += settle * CellSize.xz * (1.0 - smoothstep(0.0, 1.0, morph));
     }
-    // The sky curves down with distance, as over a round planet: the farthest clouds touch the horizon.
-    pos.y -= Planet.x * dot(pos.xz, pos.xz);
+    pos.y -= skyDrop(pos.xz);
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
     relativePos = pos;
     vertexDistance = fog_spherical_distance(pos);

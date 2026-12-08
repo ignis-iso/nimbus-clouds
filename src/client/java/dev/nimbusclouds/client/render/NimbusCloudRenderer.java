@@ -95,13 +95,18 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private static final float SHADE_DEPTH = 0.45F;
 	private static final float SHADE_SECONDS = 1.2F;
 	/**
-	 * The clouds curve down with distance like the sky over a round planet, so the farthest ones sink to
-	 * the horizon and touch the land there. The curvature is set so that the base of the low clouds
-	 * reaches this far below sea level at 70% of their reach, before they fade out (wherever the camera is)...
+	 * The sky slopes down with distance like a shallow cone (a round planet's curve looks too round in
+	 * a world of blocks), so the farthest clouds sink to the horizon and touch the land there. The
+	 * slope is set so that the base of the low clouds reaches this far below sea level at 70% of
+	 * their reach, before they fade out (wherever the camera is)...
 	 */
 	private static final double HORIZON_SINK = 40.0;
-	/** ...but never curves more than a planet this big, in blocks: nearby clouds stay flat. */
-	private static final double MIN_PLANET_RADIUS = 16000.0;
+	/** ...but never steeper than this, in blocks down per block out. */
+	private static final double MAX_SKY_SLOPE = 0.15;
+	/** Around the camera the clouds stay level out to this share of the horizon distance... */
+	private static final double SKY_FLAT = 0.3;
+	/** ...then bend over this many times that flat radius into the straight slope (see {@link #skyDrop}). */
+	private static final double SKY_KNEE = 0.65;
 	/** Distant clouds never reach further than this, in blocks. */
 	private static final int MAX_FAR_BLOCKS = 16384;
 	/** The distant mesh's cells grow so its radius stays within this many cells. */
@@ -133,7 +138,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** Terrain heights for the shaders: no cloud or rain below them. */
 	private final TerrainCut terrainCut = new TerrainCut();
 	/** How far a cloud sinks per square block of horizontal distance: 1 / (2 × planet radius). */
-	private float curvature;
+	/** Slope of the sky cone, blocks down per block out. */
+	private float skySlope;
+	/** Radius of the level disc around the camera, in blocks. */
+	private float skyFlat;
 	/** The shaders' TerrainCut vector for this frame. */
 	private float[] terrainUniform = new float[4];
 	private long lastPrepareNanos = System.nanoTime();
@@ -282,7 +290,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		// The low clouds' reach decides how round the sky is: their far edge sinks into the horizon.
 		double horizon = 0.7 * (farActive ? farBlocks : radiusBlocks);
 		double sink = Math.max(0.0, cloudBottom - level.getSeaLevel()) + HORIZON_SINK;
-		this.curvature = (float) (1.0 / (2.0 * Math.max(MIN_PLANET_RADIUS, horizon * horizon / (2.0 * sink))));
+		this.skyFlat = (float) (SKY_FLAT * horizon);
+		this.skySlope = (float) Math.min(MAX_SKY_SLOPE, sink / Math.max(1.0, ramp(horizon - this.skyFlat, this.skyFlat * SKY_KNEE)));
 
 		long seed = ((BiomeManagerAccessor) level.getBiomeManager()).nimbusclouds$getBiomeZoomSeed();
 		seed ^= level.dimension().identifier().hashCode() * 0x9E3779B97F4A7C15L;
@@ -334,7 +343,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				// Mesh radius plus the drift before the next rebuild, and the height above the camera.
 				double horizontal = (m.radius() + 2.0) * m.shape().cellWidth() + REBUILD_DRIFT_BLOCKS * 2.0;
 				double vertical = Math.abs(cloudBottom + layer.kind.altitude - cameraPos.y) + m.shape().layers() * m.shape().cellHeight()
-					+ this.curvature * horizontal * horizontal;
+					+ this.skyDrop(horizontal);
 				farthest = Math.max(farthest, (float) Math.hypot(horizontal, vertical));
 			}
 		}
@@ -396,6 +405,21 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** World height of the base of the low clouds, or NaN when Nimbus draws none. */
 	public static double deckBottomY() {
 		return enabled() ? INSTANCE.deckBottomY : Double.NaN;
+	}
+
+	/** How far the sky has sunk this many blocks out from the camera (same as skyDrop in the shaders). */
+	private double skyDrop(double distance) {
+		return this.skySlope * ramp(distance - this.skyFlat, this.skyFlat * SKY_KNEE);
+	}
+
+	/** 0 before the start, a straight line after it, joined by a parabola over the knee: no crease. */
+	private static double ramp(double d, double knee) {
+		if (d <= 0.0) {
+			return 0.0;
+		}
+
+		knee = Math.max(1.0, knee);
+		return d < knee ? d * d / (2.0 * knee) : d - 0.5 * knee;
 	}
 
 	/**
@@ -826,7 +850,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 					.putVec4(sinceBuild, seconds, (float) (Math.cos(windAngle) * slant), (float) (Math.sin(windAngle) * slant))
 					.putVec4((float) config.opacity, this.hazeBlocks, this.vanillaRange, RAIN_EXTINCTION)
 					.putVec4(terrain[0], terrain[1], terrain[2], terrain[3])
-					.putVec4(NimbusCloudRenderer.this.curvature, 0.0F, 0.0F, 0.0F);
+					.putVec4(NimbusCloudRenderer.this.skySlope, 0.0F, 0.0F, NimbusCloudRenderer.this.skyFlat);
 			}
 		}
 
@@ -900,7 +924,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 					.putVec4(this.kind.iridescence, this.kind.softShading, this.hazeBlocks, this.kind.ordinal())
 					.putVec4(terrain[0], terrain[1], terrain[2], terrain[3])
 					.putIVec4(current.stormOffset(), current.stormSide(), current.settleOffset(), 0)
-					.putVec4(NimbusCloudRenderer.this.curvature, current.centerX(), current.centerZ(), 0.0F);
+					.putVec4(NimbusCloudRenderer.this.skySlope, current.centerX(), current.centerZ(), NimbusCloudRenderer.this.skyFlat);
 			}
 		}
 

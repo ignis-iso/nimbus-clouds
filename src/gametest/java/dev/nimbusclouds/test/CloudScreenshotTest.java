@@ -159,6 +159,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 
 	/** Under a giant storm, then a hollow tower standing in the clouds, seen from outside and from inside. */
 	private static void focusShots(ClientGameTestContext context, TestSingleplayerContext world) {
+		// NIMBUS_FOCUS=horizon shows only the horizon.
+		if ("horizon".equals(System.getenv("NIMBUS_FOCUS"))) {
+			horizonShots(context, world);
+			return;
+		}
+
 		setConfig(context, "stormFrequency", 1.0);
 		shot(context, world, "time set 6000", "tp @a 0 300 0 -60 20", "f0_storms");
 		double[] giant = findGiant(context);
@@ -215,18 +221,7 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		}
 
 		setConfig(context, "stormFrequency", 0.35);
-		setFlag(context, "giantStorms", false);
-		// The far clouds sink to the horizon, as over a round planet.
-		context.runOnClient(mc -> mc.options.renderDistance().set(16));
-		context.waitTicks(100);
-		farShot(context, world, "tp @a 0 -50 0 -60 0", "f3h_horizon_ground");
-		world.getServer().runCommand("time set 12000");
-		world.getServer().runCommand("tp @a 0 -50 0 90 0");
-		context.waitTicks(100);
-		context.takeScreenshot("f3i_horizon_sunset");
-		farShot(context, world, "tp @a 0 600 0 -60 0", "f3j_horizon_above");
-		context.runOnClient(mc -> mc.options.renderDistance().set(5));
-		setFlag(context, "giantStorms", true);
+		horizonShots(context, world);
 		setConfig(context, "coverage", 0.75);
 		// A hollow tower (x 20..44, z -12..12) from the ground up through the clouds (base about y=192),
 		// with a window band at y 196..206 on its west side.
@@ -363,6 +358,21 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				throw new RuntimeException(e);
 			}
 		});
+	}
+
+	/** The far clouds slope down to the horizon: from the ground at noon and at sunset, and from above. */
+	private static void horizonShots(ClientGameTestContext context, TestSingleplayerContext world) {
+		setFlag(context, "giantStorms", false);
+		context.runOnClient(mc -> mc.options.renderDistance().set(16));
+		context.waitTicks(100);
+		farShot(context, world, "tp @a 0 -50 0 -60 0", "f3h_horizon_ground");
+		world.getServer().runCommand("time set 12000");
+		world.getServer().runCommand("tp @a 0 -50 0 90 0");
+		context.waitTicks(100);
+		context.takeScreenshot("f3i_horizon_sunset");
+		farShot(context, world, "tp @a 0 600 0 -60 0", "f3j_horizon_above");
+		context.runOnClient(mc -> mc.options.renderDistance().set(5));
+		setFlag(context, "giantStorms", true);
 	}
 
 	/** Forces every giant storm to one form (0 calvus .. 3 supercell, all features on), or -1 for chance. */

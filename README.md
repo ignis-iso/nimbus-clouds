@@ -34,7 +34,7 @@ Mod de nuvens volumétricas para **Minecraft 26.3 e 26.4** com **Fabric** (um ja
   | Ao pôr do sol, a 3 km | Contra o sol | Visto de cima |
   |---|---|---|
   | ![](docs/screenshots/giant_sunset.png) | ![](docs/screenshots/giant_backlit.png) | ![](docs/screenshots/giant_above.png) |
-- **Nuvens distantes (LOD):** depois da malha detalhada vem uma segunda malha com blocos maiores, que leva as nuvens até o horizonte. Com Distant Horizons ou Voxy ela acompanha a distância de renderização deles. A malha detalhada termina exatamente onde a distante começa, e com a distância as nuvens vão entrando na névoa do horizonte. O céu se curva como sobre um planeta redondo: as nuvens mais distantes descem até o horizonte e encostam no chão, como na vida real.
+- **Nuvens distantes (LOD):** depois da malha detalhada vem uma segunda malha com blocos maiores, que leva as nuvens até o horizonte. Com Distant Horizons ou Voxy ela acompanha a distância de renderização deles. A malha detalhada termina exatamente onde a distante começa, e com a distância as nuvens vão entrando na névoa do horizonte. O céu desce com a distância como uma rampa cônica suave (plano em volta do jogador, depois uma descida reta, que combina mais com o mundo de blocos do que uma curva redonda): as nuvens mais distantes descem até o horizonte e encostam no chão, como na vida real.
 
   | Nuvens distantes ligadas | Desligadas |
   |---|---|

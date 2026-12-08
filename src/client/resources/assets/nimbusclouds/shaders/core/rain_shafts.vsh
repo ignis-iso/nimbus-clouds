@@ -19,7 +19,7 @@ layout(std140) uniform CloudInfo {
     vec4 FlowTime;     // x: seconds since the mesh was built, y: seconds (animation), zw: slant of the rain, blocks sideways per block of fall
     vec4 RainStyle;    // x: opacity, y: distance over which haze builds up, z: vanilla cloud range, w: extinction of the heaviest rain, per block
     vec4 TerrainCut;   // terrain heights, as for the clouds
-    vec4 Planet;       // the curve of the sky, as for the clouds
+    vec4 Planet;       // the slope of the sky, as for the clouds (x slope, w level radius)
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -59,6 +59,14 @@ vec2 flowAt(vec2 cell) {
     return mix(a, b, f.y);
 }
 
+// The sky slopes down with distance like a shallow cone: level around the camera, then a bend
+// into a straight slope, so the farthest clouds touch the horizon. Planet.x: slope, Planet.w: level radius.
+float skyDrop(vec2 xz) {
+    float d = length(xz) - Planet.w;
+    float knee = max(Planet.w * 0.65, 1.0);
+    return Planet.x * (d <= 0.0 ? 0.0 : d < knee ? d * d / (2.0 * knee) : d - 0.5 * knee);
+}
+
 void main() {
     int quadVertex = gl_VertexIndex % 4;
     int base = (gl_VertexIndex / 4) * 8;
@@ -85,7 +93,7 @@ void main() {
         pos.xz += FlowTime.zw * (top - bottom);
     }
 
-    pos.y -= Planet.x * dot(pos.xz, pos.xz);
+    pos.y -= skyDrop(pos.xz);
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
     relativePos = pos;
 
