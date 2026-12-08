@@ -21,6 +21,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				net.minecraft.client.renderer.fog.FogRenderer.toggleFog();
 			}
 		});
+		// NIMBUS_FOCUS=dry needs real biomes: it makes its own (normal) world.
+		if ("dry".equals(System.getenv("NIMBUS_FOCUS"))) {
+			dryShots(context);
+			return;
+		}
+
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getConnection().waitForChunksRender();
 			world.getServer().runCommand("gamerule advance_time false");
@@ -160,6 +166,83 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			context.waitTicks(2);
 			context.takeScreenshot("9b_config_screen_scrolled");
 			context.setScreen(() -> null);
+		}
+	}
+
+	/**
+	 * The edge of a desert in a normal world: the clouds should thin out over the dry side. Seen from
+	 * above and from the ground, with dry biomes clearing the sky and without, plus top-down maps.
+	 */
+	private static void dryShots(ClientGameTestContext context) {
+		try (TestSingleplayerContext world = context.worldBuilder()
+			.setUseConsistentSettings(false)
+			.adjustSettings(s -> {
+				s.setWorldType(s.getNormalPresetList().getFirst());
+				s.setSeed("nimbus-dry");
+				s.setAllowCommands(true);
+			})
+			.create()) {
+			world.getConnection().waitForChunksRender();
+			world.getServer().runCommand("gamerule advance_time false");
+			world.getServer().runCommand("gamemode spectator @a");
+			world.getServer().runCommand("weather clear");
+			setInt(context, "heightOffset", 0);
+			setConfig(context, "coverage", 0.6);
+			// The nearest desert, then its edge on our side: the first sample towards it that is desert.
+			int[] edge = world.getServer().computeOnServer(server -> {
+				net.minecraft.server.level.ServerLevel level = server.overworld();
+				var found = level.findClosestBiome3d(
+					b -> b.is(net.minecraft.world.level.biome.Biomes.DESERT), net.minecraft.core.BlockPos.ZERO, 6400, 32, 64
+				);
+				if (found == null) {
+					return null;
+				}
+
+				net.minecraft.core.BlockPos p = found.getFirst();
+				return new int[]{p.getX(), p.getZ()};
+			});
+			if (edge == null) {
+				System.out.println("[nimbus-test] no desert near spawn");
+				return;
+			}
+
+			int x = edge[0];
+			int z = edge[1];
+			// Looking from the wet side towards the desert.
+			double toward = Math.toDegrees(Math.atan2(z, x)) - 90.0;
+			int yaw = (int) Math.round(toward);
+			int backX = x - (int) Math.round(Math.cos(Math.atan2(z, x)) * 900);
+			int backZ = z - (int) Math.round(Math.sin(Math.atan2(z, x)) * 900);
+			System.out.printf("[nimbus-test] desert edge at %d,%d yaw=%d%n", x, z, yaw);
+			world.getServer().runCommand("tp @a " + x + " 400 " + z);
+			context.waitTicks(200);
+			for (int pass = 0; pass < 2; pass++) {
+				String suffix = pass == 0 ? "" : "_off";
+				setConfig(context, "dryBiomes", pass == 0 ? 0.85 : 0.0);
+				context.waitTicks(100);
+				farShot(context, world, "tp @a " + backX + " 520 " + backZ + " " + yaw + " 25", "d1_dry_edge_above" + suffix);
+				farShot(context, world, "tp @a " + backX + " 90 " + backZ + " " + yaw + " -8", "d2_dry_edge_ground" + suffix);
+				farShot(context, world, "tp @a " + x + " 2400 " + z + " " + yaw + " 90", "d3_dry_edge_top" + suffix);
+				world.getServer().runCommand("tp @a " + x + " 400 " + z);
+				context.waitTicks(120);
+				int mx = x - 1024;
+				int mz = z - 1024;
+				context.runOnClient(mc -> {
+					try {
+						Class<?> c = Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer");
+						Object instance = c.getField("INSTANCE").get(null);
+						java.nio.file.Path dir = mc.gameDirectory.toPath().resolve("screenshots");
+						java.nio.file.Files.createDirectories(dir);
+						c.getMethod("writeTopMap", java.nio.file.Path.class, int.class, int.class, int.class)
+							.invoke(instance, dir.resolve("d4_dry_map" + suffix + ".png"), mx, mz, 2048);
+					} catch (ReflectiveOperationException | java.io.IOException e) {
+						throw new RuntimeException(e);
+					}
+				});
+			}
+
+			setConfig(context, "dryBiomes", 0.85);
+			setConfig(context, "coverage", 0.5);
 		}
 	}
 

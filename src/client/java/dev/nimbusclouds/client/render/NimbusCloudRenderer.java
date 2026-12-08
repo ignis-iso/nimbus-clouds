@@ -17,6 +17,9 @@ import dev.nimbusclouds.client.compat.DistantHorizonsCompat;
 import dev.nimbusclouds.client.compat.IrisCompat;
 import dev.nimbusclouds.client.compat.VoxyCompat;
 import dev.nimbusclouds.client.config.NimbusConfig;
+import dev.nimbusclouds.client.climate.Aridity;
+import dev.nimbusclouds.client.climate.AridityGrid;
+import dev.nimbusclouds.client.climate.AridityMap;
 import dev.nimbusclouds.client.terrain.TerrainContext;
 import dev.nimbusclouds.client.terrain.TerrainGrid;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
@@ -308,6 +311,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		int farBlocks = config.farDistance <= 0 ? 0 : Math.min(MAX_FAR_BLOCKS, distant > 0 ? distant : config.farDistance);
 
 		boolean farActive = farBlocks >= radiusBlocks * 1.25;
+		AridityMap.INSTANCE.request(config.dryBiomes > 0.0 ? Math.max(radiusBlocks, farBlocks) : 0);
 		// The low clouds' reach decides how round the sky is: their far edge sinks into the horizon.
 		double horizon = 0.7 * (farActive ? farBlocks : radiusBlocks);
 		double sink = Math.max(0.0, cloudBottom - level.getSeaLevel()) + HORIZON_SINK;
@@ -528,7 +532,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			return null;
 		}
 
-		dev.nimbusclouds.client.cloud.CloudField field = new dev.nimbusclouds.client.cloud.CloudField(m.shape());
+		dev.nimbusclouds.client.cloud.CloudField field = new dev.nimbusclouds.client.cloud.CloudField(m.shape(), m.aridity());
 		double cx = worldX + layer.spaceOffsetX;
 		double cz = worldZ + layer.spaceOffsetZ;
 		int ci = (int) Math.floor(cx / dev.nimbusclouds.client.cloud.CloudField.GIANT_SPACING);
@@ -787,6 +791,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				double windOffsetZ = Math.sin(windAngle) * speed * shape.windTime();
 				double windX = Math.cos(windAngle) * speed;
 				double windZ = Math.sin(windAngle) * speed;
+				AridityGrid dryLand = AridityMap.INSTANCE.grid();
+				Aridity aridity = config.dryBiomes > 0.0 && !dryLand.isEmpty() && this.kind.thinsOverDryLand()
+					? new Aridity(dryLand, windOffsetX, windOffsetZ, config.dryBiomes)
+					: null;
 				CloudMesher.Mesh fadeFrom = this.fadeBase(current, shape);
 				boolean withRain = config.distantRain && (this.kind == CloudKind.CUMULUS || this.kind == CloudKind.CUMULONIMBUS);
 				this.pending = CompletableFuture.supplyAsync(() -> {
@@ -794,7 +802,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 					TerrainContext terrain = terrainGrid.isEmpty()
 						? null
 						: TerrainContext.create(terrainGrid, windOffsetX, windOffsetZ, base, shape.thickness(), windX, windZ);
-					CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius, innerRadius, terrain, fadeFrom);
+					CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius, innerRadius, terrain, aridity, fadeFrom);
 					RainShafts.Faces rain = withRain ? RainShafts.build(built, this.kind == CloudKind.CUMULONIMBUS) : RainShafts.Faces.EMPTY;
 					this.lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
 					return new Built(built, rain);
@@ -1458,12 +1466,14 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			+ (m == null ? " mesh=none" : " center=" + m.centerX() + "," + m.centerZ() + " radius=" + m.radius() + " shape=" + m.shape())
 			+ (m != null && m.flow() != null ? " " + m.flow().stats() : "")
 			+ (m != null && m.terrain() != null ? " terrain=" + m.terrain().describe() : " terrain=none")
+			+ " " + AridityMap.INSTANCE.grid().describe() + (m != null && m.aridity() != null ? " meshDry" : "")
 			+ " buildMs=" + low.lastBuildMillis + " lastPrepare=" + this.lastPrepareInfo;
 	}
 
 	/**
 	 * Debugging aid: writes a top-down map of the current mesh's clouds over a square of the world.
-	 * Brightness is cloud top height, yellow means the base was lifted, red marks ground that reaches the clouds.
+	 * Brightness is cloud top height, yellow means the base was lifted, red marks ground that reaches the clouds;
+	 * open sky is blue over wet land and sand-coloured over dry land.
 	 */
 	public void writeTopMap(java.nio.file.Path file, int worldX0, int worldZ0, int sizeBlocks) throws java.io.IOException {
 		CloudMesher.Mesh m = this.layers[CloudKind.CUMULUS.ordinal()].mesh;
@@ -1480,7 +1490,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		int cells = sizeBlocks / w;
 		int scale = 4;
 		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(cells * scale, cells * scale, java.awt.image.BufferedImage.TYPE_INT_RGB);
-		dev.nimbusclouds.client.cloud.CloudField field = new dev.nimbusclouds.client.cloud.CloudField(shape);
+		dev.nimbusclouds.client.cloud.CloudField field = new dev.nimbusclouds.client.cloud.CloudField(shape, m.aridity());
 		double[] scratch = new double[dev.nimbusclouds.client.cloud.CloudField.SCRATCH];
 		byte[] storm = new byte[1];
 		for (int j = 0; j < cells; j++) {
@@ -1491,8 +1501,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				int cellZ = (int) Math.floor((worldZ - offZ) / w);
 				long mask = field.column(cellX, cellZ, storm, 0, m.flow(), m.centerX(), m.centerZ(), m.terrain(), scratch);
 				int rgb;
+				boolean dry = AridityMap.INSTANCE.grid().at(worldX, worldZ) > 0.5;
 				if (mask == 0L) {
-					rgb = 0x6688CC;
+					// Sand where the land is dry.
+					rgb = dry ? 0xD2B97A : 0x6688CC;
 				} else {
 					int top = 63 - Long.numberOfLeadingZeros(mask);
 					int bottom = Long.numberOfTrailingZeros(mask);

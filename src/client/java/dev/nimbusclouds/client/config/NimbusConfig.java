@@ -62,6 +62,11 @@ public final class NimbusConfig {
 	public double stormFrequency = 0.35;
 	/** Clouds climb over hills, form caps over them and part around peaks taller than they can climb. */
 	public boolean terrainInteraction = true;
+	/**
+	 * How much dry biomes (deserts, savannas, badlands: where rain never falls) clear the sky above them,
+	 * 0..1: 0 ignores biomes, 1 leaves only the odd small cloud. Cirrus is not affected.
+	 */
+	public double dryBiomes = 0.85;
 	/** Coverage of the mid-level altocumulus layer, 0..1 (0 hides it). Rain turns it into a grey sheet. */
 	public double midClouds = 0.3;
 	/** Coverage of the high cirrus layer, 0..1 (0 hides it). */
@@ -166,6 +171,7 @@ public final class NimbusConfig {
 		this.stormFrequency = clamp(this.stormFrequency, 0.0, 1.0);
 		this.midClouds = Double.isNaN(this.midClouds) ? 0.3 : clamp(this.midClouds, 0.0, 1.0);
 		this.highClouds = Double.isNaN(this.highClouds) ? 0.4 : clamp(this.highClouds, 0.0, 1.0);
+		this.dryBiomes = Double.isNaN(this.dryBiomes) ? 0.85 : clamp(this.dryBiomes, 0.0, 1.0);
 		this.maxDistance = clamp(this.maxDistance, 256, 4096);
 		this.farDistance = this.farDistance <= 0 ? 0 : clamp(this.farDistance, 1024, 16384);
 		this.opacity = clamp(this.opacity, 0.2, 1.0);

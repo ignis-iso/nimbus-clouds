@@ -1,6 +1,7 @@
 package dev.nimbusclouds.client;
 
 import com.mojang.brigadier.Command;
+import dev.nimbusclouds.client.climate.AridityMap;
 import dev.nimbusclouds.client.config.NimbusConfig;
 import dev.nimbusclouds.client.config.NimbusConfigScreen;
 import dev.nimbusclouds.client.compat.DistantHorizonsCompat;
@@ -23,6 +24,9 @@ public final class NimbusCloudsClient implements ClientModInitializer {
 		// Clouds read terrain heights from what the client has loaded (see TerrainHeightCache).
 		ClientChunkEvents.CHUNK_LOAD.register(TerrainHeightCache.INSTANCE::onChunkLoad);
 		ClientTickEvents.END_CLIENT_TICK.register(TerrainHeightCache.INSTANCE::onEndTick);
+		// Clouds thin out over dry biomes (see AridityMap).
+		ClientChunkEvents.CHUNK_LOAD.register(AridityMap.INSTANCE::onChunkLoad);
+		ClientTickEvents.END_CLIENT_TICK.register(AridityMap.INSTANCE::onEndTick);
 		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> DistantHorizonsCompat.update(NimbusCloudRenderer.enabled()));
 		ClientTickEvents.END_CLIENT_TICK.register(LocalWeather::tick);
 

@@ -68,4 +68,9 @@ public enum CloudKind {
 
 		return seed ^ (this.ordinal() * 0x5DEECE66DL + 0x2545F4914F6CDD1DL * this.ordinal());
 	}
+
+	/** Whether this level thins out over dry land. Cirrus and the stratospheric clouds form far above any moisture the land gives. */
+	public boolean thinsOverDryLand() {
+		return this == CUMULUS || this == ALTOCUMULUS || this == CUMULONIMBUS;
+	}
 }

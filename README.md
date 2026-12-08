@@ -19,6 +19,13 @@ Mod de nuvens volumétricas para **Minecraft 26.3 e 26.4** com **Fabric** (um ja
   | ![](docs/screenshots/terrain_map.png) | ![](docs/screenshots/terrain_map_off.png) |
 
   Mapa visto de cima, gerado pelo teste automático: quanto mais claro, mais alto o topo da nuvem; amarelo indica a base elevada; azul é céu aberto. O quadrado laranja é um morro que chega à altura das nuvens, e o vermelho é uma torre bem mais alta que elas.
+- **Céu limpo sobre biomas secos:** sobre biomas onde nunca chove (desertos, savanas, mesas e os biomas de outros mods marcados da mesma forma), os cúmulos e os altocúmulos se desfazem, as tempestades perdem força e os cumulonimbos gigantes murcham. Fica só uma nuvenzinha ou outra. Quando o vento leva as nuvens de volta para terra úmida, elas se formam de novo. Os cirros e as nuvens estratosféricas não mudam. O cliente usa os biomas de todos os chunks que já carregou, inclusive em servidores. No single-player, o mod também consulta o gerador do mundo, então as nuvens distantes já sabem onde ficam os desertos antes de você chegar lá.
+
+  | Biomas secos ligado | Biomas secos desligado |
+  |---|---|
+  | ![](docs/screenshots/dry_edge.png) | ![](docs/screenshots/dry_edge_off.png) |
+
+  Borda de um deserto vista do alto, a partir do lado úmido.
 - **Vários níveis de nuvens:** acima dos cúmulos há três camadas independentes, cada uma com o próprio vento, forma e iluminação:
   - **altocúmulos** (~220 blocos acima): campos de flocos pequenos em fileiras, que ficam mais comuns com chuva;
   - **cirros** (~780 acima, na altura das bigornas das tempestades): faixas finas e longas alinhadas com o vento, que continuam iluminadas em rosa e laranja depois que o sol se põe;
@@ -104,6 +111,7 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Chuva sob nuvens de chuva | ligado | Clima localizado (veja acima). Desligado, só a regra de não chover acima das nuvens continua |
 | Nuvens do Nimbus com shader pack | ligado | Desenhar as nuvens do Nimbus por cima do shader pack. Desligado, o pack cuida das nuvens |
 | Nuvens desviam do terreno | ligado | Subir sobre morros e se abrir em volta de picos e construções |
+| Céu limpo em biomas secos | 85% | Quanto os biomas sem chuva (desertos, savanas, mesas) desfazem as nuvens acima deles. 0 ignora os biomas |
 | Nuvens médias (altocúmulos) | 30% | Cobertura da camada média; aumenta com chuva. 0 desliga |
 | Nuvens altas (cirros) | 40% | Cobertura dos cirros; diminui com chuva. 0 desliga |
 | Nuvens estratosféricas | ligado | Nuvens nacaradas raras, bem no alto |
@@ -135,6 +143,7 @@ As imagens ficam em `build/run/clientGameTest/screenshots/`. O teste desliga a n
 - `CloudMesher` gera em paralelo, em threads de segundo plano, só as faces visíveis (com operações de bits sobre as máscaras), em ordem do centro para fora. Cada face ocupa 8 bytes, já com a iluminação calculada: oclusão de ambiente, quanta nuvem há acima e quanta luz do sol chega até ela (um raio percorre a grade de voxels).
 - `WindField` define o vento local como um deslocamento limitado (parte rotacional para os redemoinhos, parte de gradiente para a convergência), e `FlowGrid` o amostra numa grade de 64 blocos. As nuvens são procuradas no ponto de onde o vento as trouxe, e a compressão do ar aumenta a cobertura. As velocidades vão no fim do buffer de faces, e o shader continua movendo cada coluna com o vento local entre uma reconstrução e outra. Detalhes em [docs/WIND_SIMULATION.md](docs/WIND_SIMULATION.md).
 - `TerrainHeightCache` guarda, na thread do cliente, a altura máxima de cada área de 4×4 blocos dos chunks que o cliente já carregou. Os chunks continuam na memória depois de descarregados, até cerca de 100 mil. A cada reconstrução sai uma cópia imutável (`TerrainGrid`), e a thread da malha calcula sobre ela dois campos: a altura suavizada em cones, que o deck de nuvens precisa vencer, e a distância até os picos mais altos que as nuvens conseguem subir. `CloudField` usa os dois para subir, cortar e abrir as colunas, ao longo de todo o caminho que cada coluna percorre com o vento até a próxima malha. Os shaders recebem também as alturas reais (sem suavização) num buffer atualizado algumas vezes por segundo (`TerrainCut`) e descartam o que fica abaixo delas.
+- `AridityMap` guarda, numa thread própria, quão seca é cada área de 64×64 blocos. A informação vem dos biomas dos chunks que o cliente carregou e, no single-player, também do gerador de biomas do servidor integrado, consultado do centro para fora. Cerca de uma vez por segundo ele publica uma cópia suavizada em volta da câmera (`AridityGrid`), e `CloudField` enfraquece as colunas que estão sobre terra seca.
 - O shader `volumetric_clouds.vsh` monta os cubos a partir desses bytes (lidos de 4 em 4) e combina a cor do céu, a luz do sol e o pôr do sol. Os pipelines reaproveitam os estágios OIT das nuvens vanilla.
 - As faces de cada malha são ordenadas por setor em volta do centro, direção e posição. A cada quadro só vão para a GPU os setores dentro do campo de visão e, em cada direção, só as faces voltadas para a câmera (as de baixo só quando estão acima dela, as voltadas para o norte só quando ela está ao norte delas, e assim por diante): cerca de um terço das faces.
 - Desempenho medido no teste: cerca de 730 mil faces e 140 ms por reconstrução da malha com céu parcialmente nublado, e cerca de 1 milhão de faces e 300 ms em tempestade, sempre fora da thread de renderização.
