@@ -15,7 +15,7 @@ import dev.nimbusclouds.client.terrain.TerrainGrid;
  */
 public final class CloudField {
 	/** Size of the scratch array {@link #column} needs. */
-	public static final int SCRATCH = 8;
+	public static final int SCRATCH = 11;
 
 	/** Height of the strongest normal cloud, in multiples of the configured thickness. */
 	public static final double MAX_HEIGHT_FACTOR = 1.85;
@@ -49,7 +49,7 @@ public final class CloudField {
 	/**
 	 * @param cellX    cloud-space column X, in cells
 	 * @param cellZ    cloud-space column Z, in cells
-	 * @param stormOut receives the column's storm level, 0..3, at {@code index}; may be null
+	 * @param stormOut receives how stormy the column is, 0..{@link CloudMesher#STORM_FINE}, at {@code index}; may be null
 	 * @return bit {@code y} is set when layer {@code y} is filled
 	 */
 	public long column(int cellX, int cellZ, byte[] stormOut, int index) {
@@ -75,11 +75,32 @@ public final class CloudField {
 		double bz = cloudZ;
 		double t = s.time();
 		double compression = 0.0;
+		double flowX = 0.0;
+		double flowZ = 0.0;
 		if (flow != null) {
 			flow.sample(cellX - centerX + 0.5, cellZ - centerZ + 0.5, scratch);
 			bx -= scratch[0];
 			bz -= scratch[1];
+			flowX = scratch[2];
+			flowZ = scratch[3];
 			compression = Math.max(-0.35, Math.min(0.35, scratch[4] - 1.0));
+		}
+
+		// A giant storm is cut by the terrain it drifts over, like the low clouds.
+		if (s.kind() == CloudKind.CUMULONIMBUS && terrain != null) {
+			if (stormOut != null) {
+				stormOut[index] = 0;
+			}
+
+			long giant = this.giantColumn(bx, bz, t);
+			if (giant == 0L) {
+				return 0L;
+			}
+
+			terrain.sweep(cloudX + terrain.windOffsetX(), cloudZ + terrain.windOffsetZ(), flowX, flowZ, scratch, 8);
+			return this.fitOverTerrain(
+				terrain, giant, scratch[8] + 3.0 * this.stormNoise.noise2((cloudX + terrain.windOffsetX()) / 9.0, (cloudZ + terrain.windOffsetZ()) / 9.0), TerrainGrid.UNKNOWN
+			);
 		}
 
 		if (s.kind() != CloudKind.CUMULUS) {
@@ -113,9 +134,11 @@ public final class CloudField {
 		if (terrain != null) {
 			double worldX = cloudX + terrain.windOffsetX();
 			double worldZ = cloudZ + terrain.windOffsetZ();
+			// The mesh drifts with the wind until the next one: keep clear of everything along the way.
+			terrain.sweep(worldX, worldZ, flowX, flowZ, scratch, 8);
 			if (terrain.obstacles() != null) {
 				terrain.obstacles().sample(worldX, worldZ, scratch, 5);
-				double distance = scratch[5];
+				double distance = Math.min(scratch[5], scratch[10]);
 				// The massif is smooth and coarse: a ragged edge keeps the opening from looking drawn.
 				double edge = TerrainContext.CLEARANCE + 10.0 * (1.0 + this.stormNoise.noise2(worldX / 22.0, worldZ / 22.0));
 				if (distance < edge) {
@@ -138,8 +161,8 @@ public final class CloudField {
 			}
 
 			// Small things (trees, buildings) only carve; a ragged clearance hides the 4-block cells.
-			ground = terrain.grid().carveHeight(worldX, worldZ) + 3.0 * this.stormNoise.noise2(worldX / 9.0, worldZ / 9.0);
-			hills = terrain.grid().liftHeight(worldX, worldZ);
+			ground = scratch[8] + 3.0 * this.stormNoise.noise2(worldX / 9.0, worldZ / 9.0);
+			hills = scratch[9];
 			massif = terrain.grid().massifHeight(worldX, worldZ);
 		}
 
@@ -167,7 +190,7 @@ public final class CloudField {
 		}
 
 		if (stormOut != null) {
-			stormOut[index] = (byte) Math.round(storm * 3.0);
+			stormOut[index] = (byte) Math.round(storm * CloudMesher.STORM_FINE);
 		}
 
 		// Detail can push a cloud's side out by about this much strength, so weaker spots are empty.

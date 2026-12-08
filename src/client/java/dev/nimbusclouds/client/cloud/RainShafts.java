@@ -9,7 +9,8 @@ package dev.nimbusclouds.client.cloud;
  * <p>The faces use the cloud face layout (8 bytes), followed by the mesh's flow grid, so they drift
  * with the wind exactly like the clouds above them:
  * 0-1: x (int16), 2-3: z (int16), 4: cloud base layer, 5: direction | rain (1..3) << 3,
- * 6: distance to the edge of the rain, in columns (0..{@link #MAX_EDGE}).
+ * 6, 7: distance to the edge of the rain at the quad's two ends (lower x or z first), in quarter
+ * columns up to 255: the shader blends it along the curtain, so the rain fades in smoothly.
  */
 public final class RainShafts {
 	/** Spacing of the slices through a raining area, in blocks. */
@@ -92,42 +93,39 @@ public final class RainShafts {
 					continue;
 				}
 
-				int base = baseLayer[i] | Math.min(MAX_EDGE, edge[i]) << 8;
+				int x = dx + r + 1;
+				int z = dz + r + 1;
+				int base = baseLayer[i];
 				// Unknown neighbours count as the same rain: no curtain where the mesh just ends.
 				int north = known(rain[i - size], amount);
 				int south = known(rain[i + size], amount);
 				int west = known(rain[i - 1], amount);
 				int east = known(rain[i + 1], amount);
 				// The outline, where the rain ends or lightens.
-				if (north < amount) {
-					put(out, dx, dz, base, DIR_NORTH, amount);
+				boolean sliceX = west >= amount && Math.floorMod(mesh.centerX() + dx, slice) == 0;
+				boolean sliceZ = north >= amount && Math.floorMod(mesh.centerZ() + dz, slice) == 0;
+				// The outline, where the rain ends or lightens; and slices fixed in cloud space, so they do
+				// not jump when the mesh is rebuilt elsewhere.
+				if (north < amount || sliceZ) {
+					put(out, dx, dz, base, DIR_NORTH, amount, corner(edge, size, x, z), corner(edge, size, x + 1, z));
 				}
 
 				if (south < amount) {
-					put(out, dx, dz, base, DIR_SOUTH, amount);
+					put(out, dx, dz, base, DIR_SOUTH, amount, corner(edge, size, x, z + 1), corner(edge, size, x + 1, z + 1));
 				}
 
-				if (west < amount) {
-					put(out, dx, dz, base, DIR_WEST, amount);
+				if (west < amount || sliceX) {
+					put(out, dx, dz, base, DIR_WEST, amount, corner(edge, size, x, z), corner(edge, size, x, z + 1));
 				}
 
 				if (east < amount) {
-					put(out, dx, dz, base, DIR_EAST, amount);
-				}
-
-				// Slices fixed in cloud space, so they do not jump when the mesh is rebuilt elsewhere.
-				if (west >= amount && Math.floorMod(mesh.centerX() + dx, slice) == 0) {
-					put(out, dx, dz, base, DIR_WEST, amount);
-				}
-
-				if (north >= amount && Math.floorMod(mesh.centerZ() + dz, slice) == 0) {
-					put(out, dx, dz, base, DIR_NORTH, amount);
+					put(out, dx, dz, base, DIR_EAST, amount, corner(edge, size, x + 1, z), corner(edge, size, x + 1, z + 1));
 				}
 			}
 		}
 
 		int flowOffset = out.count * CloudMesher.BYTES_PER_FACE;
-		int flowBytes = mesh.flow() == null ? 0 : mesh.byteLength() - mesh.flowOffset();
+		int flowBytes = mesh.flow() == null ? 0 : mesh.flow().byteLength();
 		byte[] data = new byte[Math.max(CloudMesher.BYTES_PER_FACE, flowOffset + flowBytes)];
 		System.arraycopy(out.data, 0, data, 0, flowOffset);
 		if (flowBytes > 0) {
@@ -171,8 +169,22 @@ public final class RainShafts {
 		return d;
 	}
 
-	/** {@code base} carries the cloud base layer (low byte) and the edge distance (next byte). */
-	private static void put(CloudMesher.FaceWriter out, int dx, int dz, int base, int direction, int amount) {
-		out.put(dx, base & 63, dz, 0, direction | amount << 3, base >> 8, 0);
+	/**
+	 * Distance to the edge of the rain at the corner between columns u - 1, u and v - 1, v: the mean of
+	 * those four columns, in quarter columns (their sum), at most 255.
+	 */
+	private static int corner(int[] edge, int size, int u, int v) {
+		int sum = 0;
+		for (int z = v - 1; z <= v; z++) {
+			for (int x = u - 1; x <= u; x++) {
+				sum += Math.min(MAX_EDGE, edge[Math.max(0, Math.min(size - 1, x)) + Math.max(0, Math.min(size - 1, z)) * size]);
+			}
+		}
+
+		return Math.min(255, sum);
+	}
+
+	private static void put(CloudMesher.FaceWriter out, int dx, int dz, int base, int direction, int amount, int edgeLow, int edgeHigh) {
+		out.put(dx, base & 63, dz, 0, direction | amount << 3, edgeLow, edgeHigh);
 	}
 }

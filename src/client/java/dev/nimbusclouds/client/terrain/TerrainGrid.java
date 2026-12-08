@@ -264,6 +264,12 @@ public final class TerrainGrid {
 			return bilinear(this.distance, grid.side, CELL, grid.originX, grid.originZ, worldX, worldZ);
 		}
 
+		/** Distance to the nearest peak, in blocks (negative inside); very large where unknown or far. */
+		public double distance(double worldX, double worldZ) {
+			float d = this.at(worldX, worldZ);
+			return d == UNKNOWN || d > 1.0E5F ? 1.0E6 : d;
+		}
+
 		/**
 		 * @param out receives, from {@code at}: distance to the nearest peak (blocks, negative inside), away-from-peak direction x, z
 		 */

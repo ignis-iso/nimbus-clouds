@@ -14,7 +14,29 @@ layout(std140) uniform CloudInfo {
     ivec4 FlowGrid;
     vec4 FlowTime;
     vec4 RainStyle;
+    vec4 TerrainCut;
+    vec4 Planet;
 };
+
+uniform isamplerBuffer CloudTerrain;
+
+// Whether a point (relative to the camera) is below the top of the terrain under it, plus a margin:
+// mountains and buildings cut whatever cloud or rain would show inside them. Cells of 4x4 blocks.
+bool belowTerrain(vec3 rel, vec4 grid, float margin) {
+    int side = int(grid.w);
+    if (side <= 0) {
+        return false;
+    }
+
+    ivec2 cell = ivec2(floor((rel.xz - grid.xy) * 0.25));
+    if (cell.x < 0 || cell.y < 0 || cell.x >= side || cell.y >= side) {
+        return false;
+    }
+
+    float top = float(texelFetch(CloudTerrain, cell.y * side + cell.x).r);
+    return rel.y + grid.z < top + margin;
+}
+
 
 layout(location = 0) in vec3 relativePos;
 layout(location = 1) in vec4 vertexColor;
@@ -50,6 +72,11 @@ vec4 calculateFinalColor(vec4 color) {
 }
 
 void main() {
+    // Rain stops at the ground and on roofs: none falls inside a building or a mountain.
+    if (belowTerrain(relativePos, TerrainCut, 0.0)) {
+        discard;
+    }
+
     float rain = vertexColor.a;
     // Each curtain stands for the rain between it and the next slice: thicker rain, more opaque.
     float alpha = 1.0 - exp(-RainStyle.w * rain * CellSize.w);
@@ -74,7 +101,8 @@ void main() {
     float horizontal = length(relativePos.xz);
     alpha *= smoothstep(24.0, 140.0, length(relativePos));
 
-    bool restricted = FogCloudsEnd < RainStyle.z * 0.95;
+    bool fogOff = FogColor.a <= 0.0;
+    bool restricted = !fogOff && FogCloudsEnd < RainStyle.z * 0.95;
     float fadeEnd = SkyTint.w > 0.0 ? SkyTint.w : 1.0e9;
     float hazeEnd = RainStyle.y;
     if (restricted) {
@@ -88,7 +116,7 @@ void main() {
     // Far away the rain sinks into the haze of the horizon along with its cloud.
     float haze = smoothstep(hazeEnd * 0.12, hazeEnd, horizontal);
     alpha = clamp(alpha * RainStyle.x * (1.0 - 0.5 * haze), 0.0, 1.0);
-    vec3 color = mix(vertexColor.rgb, FogColor.rgb, 0.8 * haze);
+    vec3 color = fogOff ? vertexColor.rgb : mix(vertexColor.rgb, FogColor.rgb, 0.8 * haze);
     vec4 result = vec4(color, alpha);
 
     #ifdef OIT_ALPHA_ONLY

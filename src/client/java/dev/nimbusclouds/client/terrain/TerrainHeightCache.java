@@ -33,6 +33,8 @@ public final class TerrainHeightCache {
 	private final Long2ObjectLinkedOpenHashMap<Entry> chunks = new Long2ObjectLinkedOpenHashMap<>();
 	private @Nullable ClientLevel level;
 	private int rescanIndex;
+	/** Goes up whenever a stored chunk appears or changes. */
+	private int revision;
 	private long fadeMillis = 20_000L;
 
 	/**
@@ -82,6 +84,7 @@ public final class TerrainHeightCache {
 		if (level != this.level) {
 			this.level = level;
 			this.chunks.clear();
+			this.revision++;
 		}
 	}
 
@@ -112,6 +115,7 @@ public final class TerrainHeightCache {
 		}
 
 		this.chunks.putAndMoveToLast(key, new Entry(cells, max, from, now));
+		this.revision++;
 		while (this.chunks.size() > MAX_CHUNKS) {
 			this.chunks.removeFirst();
 		}
@@ -154,5 +158,34 @@ public final class TerrainHeightCache {
 		}
 
 		return any ? new TerrainGrid(chunkX * 16, chunkZ * 16, side, heights) : TerrainGrid.EMPTY;
+	}
+
+	/** Changes whenever a remembered chunk appears or changes, so a copy of the heights knows it is stale. */
+	public int revision() {
+		return this.revision;
+	}
+
+	/**
+	 * Writes the real highest block of every 4×4-block cell over a square of chunks, without easing:
+	 * what the clouds must never cross. Cells never seen get {@link Short#MIN_VALUE}.
+	 *
+	 * @param out side × side cells, x fastest, where side = chunkSide × 4
+	 */
+	public void copyHeights(int chunkX, int chunkZ, int chunkSide, short[] out) {
+		int side = chunkSide * TerrainGrid.CELLS_PER_CHUNK;
+		Arrays.fill(out, 0, side * side, Short.MIN_VALUE);
+		for (int cj = 0; cj < chunkSide; cj++) {
+			for (int ci = 0; ci < chunkSide; ci++) {
+				Entry entry = this.chunks.get(ChunkPos.pack(chunkX + ci, chunkZ + cj));
+				if (entry == null) {
+					continue;
+				}
+
+				short[] cells = entry.cells();
+				for (int c = 0; c < 16; c++) {
+					out[ci * 4 + (c & 3) + (cj * 4 + (c >> 2)) * side] = cells[c];
+				}
+			}
+		}
 	}
 }

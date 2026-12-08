@@ -7,7 +7,7 @@
 
 // Curtains of rain under the clouds, seen from afar (see RainShafts). Face layout, 8 bytes:
 //   0-1: x (int16)   2-3: z (int16)   4: cloud base layer   5: dir | rain (1..3) << 3
-//   6: distance to the edge of the rain, in columns
+//   6, 7: distance to the edge of the rain at the quad's two ends (low, high x or z), in quarter columns
 layout(std140) uniform CloudInfo {
     vec4 CloudColor;   // vanilla cloud colour (time of day, rain)
     vec4 Origin;       // xyz: mesh origin relative to the camera, w: height of the ground below the rain, relative to the camera
@@ -18,6 +18,8 @@ layout(std140) uniform CloudInfo {
     ivec4 FlowGrid;    // local wind grid, as for the clouds
     vec4 FlowTime;     // x: seconds since the mesh was built, y: seconds (animation), zw: slant of the rain, blocks sideways per block of fall
     vec4 RainStyle;    // x: opacity, y: distance over which haze builds up, z: vanilla cloud range, w: extinction of the heaviest rain, per block
+    vec4 TerrainCut;   // terrain heights, as for the clouds
+    vec4 Planet;       // the curve of the sky, as for the clouds
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -67,9 +69,9 @@ void main() {
     int dirAndRain = fetchByte(base + 5);
     int direction = dirAndRain & 7;
     float rain = float((dirAndRain >> 3) & 3) / 3.0;
-    float edge = (float(fetchByte(base + 6) & 255) + 0.5) * CellSize.x;
-
     vec3 c = corner(direction * 4 + quadVertex);
+    bool far = (direction < 4 ? c.x : c.z) > 0.5;
+    float edge = float(fetchByte(base + (far ? 7 : 6)) & 255) * 0.25 * CellSize.x;
     vec2 cell = vec2(cellX, cellZ) + c.xz;
     // From a little inside the cloud base (no seam under it) down to the ground.
     float top = Origin.y + (float(cellY) + 1.0) * CellSize.y;
@@ -83,6 +85,7 @@ void main() {
         pos.xz += FlowTime.zw * (top - bottom);
     }
 
+    pos.y -= Planet.x * dot(pos.xz, pos.xz);
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
     relativePos = pos;
 
@@ -91,8 +94,9 @@ void main() {
     bool alongX = direction < 4;
     float along = (alongX ? cell.x : cell.y) * CellSize.x + (alongX ? float(cellZ) : float(cellX)) * 7.31 + float(direction) * 19.7;
     rainCoord = vec3(along, upper ? 0.0 : top - bottom, top - bottom);
-    // Rain thins out towards the edges of the raining area instead of ending at a wall.
-    rain *= mix(0.12, 1.0, smoothstep(0.0, 160.0, edge));
+    // Rain thins out towards the edges of the raining area instead of ending at a wall: from none at
+    // its outline, blended along each curtain, so seen from below its base fades in without a rim.
+    rain *= smoothstep(0.0, 180.0, edge);
 
     // Rain is lit like the shaded underside of the cloud it falls from. Looking towards the sun, the
     // drops scatter its light forward and the curtain shines.

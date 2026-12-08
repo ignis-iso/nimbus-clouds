@@ -8,11 +8,11 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
 ## O que faz
 
 - Troca as nuvens planas por nuvens altas feitas de blocos 3D de 4×4×4. Dá para voar por dentro, por baixo e por cima delas.
-- O formato é procedural e totalmente 3D: base reta, torres com bojos nas laterais e topos em forma de couve-flor, como cúmulos de verdade. As nuvens mudam de forma devagar com o tempo.
+- O formato é procedural e totalmente 3D: base reta, torres com bojos nas laterais e topos em forma de couve-flor, como cúmulos de verdade. As nuvens mudam de forma devagar com o tempo: os blocos novos crescem a partir do meio da célula e os que vão embora encolhem até sumir, cada um no seu momento, então a nuvem parece borbulhar em vez de piscar.
 - A iluminação considera a própria nuvem: só fica branca (ou laranja, no pôr do sol) a parte que o sol alcança de fato. O resto fica na cor do céu, azul-claro de dia e lilás no entardecer, e as reentrâncias ficam mais escuras (oclusão de ambiente). De noite a lua faz o papel do sol.
 - No nascer e no pôr do sol as bordas iluminadas ficam laranja e pêssego.
 - **Vento variável:** além do vento principal (velocidade e direção configuráveis), cada região do céu tem seu próprio vento, com redemoinhos e nuvens indo em direções diferentes. Nas zonas onde o ar converge, as nuvens crescem e **se fundem**; onde ele diverge, o céu abre. Tudo é calculado a partir do tempo do mundo, sem estado salvo, então todos os jogadores de um servidor veem as mesmas nuvens no mesmo lugar.
-- **Nuvens e terreno:** as nuvens sobem por cima de morros que chegam perto da base delas, formam capas sobre eles e se abrem em volta de picos e construções mais altos que elas, com um anel mais denso em volta. Quando um chunk aparece ou muda, o efeito entra aos poucos (20 s), então nada surge de repente.
+- **Nuvens e terreno:** as nuvens sobem por cima de morros que chegam perto da base delas, formam capas sobre eles e se abrem em volta de picos e construções mais altos que elas, com um anel mais denso em volta. Elas desviam de tudo o que vão encontrar pelo caminho do vento, e o shader ainda corta, a cada quadro, qualquer pedaço de nuvem ou de chuva abaixo do topo do terreno: nenhuma nuvem atravessa uma montanha ou uma construção, nem aparece dentro de uma.
 
   | Terreno ligado | Terreno desligado |
   |---|---|
@@ -28,14 +28,14 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
   | Ao pôr do sol, a 3 km | Contra o sol | Visto de cima |
   |---|---|---|
   | ![](docs/screenshots/giant_sunset.png) | ![](docs/screenshots/giant_backlit.png) | ![](docs/screenshots/giant_above.png) |
-- **Nuvens distantes (LOD):** depois da malha detalhada vem uma segunda malha com blocos maiores, que leva as nuvens até o horizonte. Com Distant Horizons ou Voxy ela acompanha a distância de renderização deles. A malha detalhada termina exatamente onde a distante começa, e com a distância as nuvens vão entrando na névoa do horizonte.
+- **Nuvens distantes (LOD):** depois da malha detalhada vem uma segunda malha com blocos maiores, que leva as nuvens até o horizonte. Com Distant Horizons ou Voxy ela acompanha a distância de renderização deles. A malha detalhada termina exatamente onde a distante começa, e com a distância as nuvens vão entrando na névoa do horizonte. O céu se curva como sobre um planeta redondo: as nuvens mais distantes descem até o horizonte e encostam no chão, como na vida real.
 
   | Nuvens distantes ligadas | Desligadas |
   |---|---|
   | ![](docs/screenshots/far_clouds.png) | ![](docs/screenshots/far_clouds_off.png) |
 - **Sombra das nuvens na luz:** quando uma nuvem passa na frente do sol (ou da lua), a luz do céu escurece aos poucos, com borda suave. É só visual: o nível de luz do jogo (geração de mobs, plantas) não muda.
 - **Clima localizado:** com o tempo limpo, chove embaixo das células de tempestade e das torres mais altas, e só ali (chuva, respingos e som). Quando o servidor faz chover, chove em todo lugar como no vanilla. Em qualquer caso a chuva começa na base das nuvens: acima delas não chove, e o céu lá em cima fica limpo e ensolarado, com sol, lua e estrelas, mesmo durante uma tempestade. É tudo no cliente, então funciona em qualquer servidor e não muda o mundo (plantações, caldeirões, mobs).
-- **Chuva vista de longe:** embaixo das tempestades e dos cumulonimbos pendem cortinas de chuva cinzentas, com estrias, levemente inclinadas pelo vento. Elas ficam mais densas no meio da área de chuva e se desfazem nas bordas, clareiam olhando na direção do sol e somem na névoa do horizonte junto com as nuvens. Perto do jogador quem assume é a chuva do próprio jogo.
+- **Chuva vista de longe:** embaixo das tempestades e dos cumulonimbos pendem cortinas de chuva cinzentas, com estrias, levemente inclinadas pelo vento. Elas ficam mais densas no meio da área de chuva e se desfazem aos poucos nas bordas (vista de baixo, a base da tempestade escurece num degradê, sem contorno), clareiam olhando na direção do sol e somem na névoa do horizonte junto com as nuvens. Perto do jogador quem assume é a chuva do próprio jogo.
 
   | Chuva distante ligada | Desligada | Ao entardecer |
   |---|---|---|
@@ -117,7 +117,7 @@ Para o teste automático, que abre o jogo, cria um mundo e tira screenshots das 
 ./gradlew runClientGameTest
 ```
 
-As imagens ficam em `build/run/clientGameTest/screenshots/`.
+As imagens ficam em `build/run/clientGameTest/screenshots/`. O teste desliga a névoa do jogo para as capturas mostrarem só as nuvens. Com `NIMBUS_FOCUS=1` ele roda só as cenas da base dos cumulonimbos, do horizonte, de uma torre oca atravessando as nuvens e da mudança de forma.
 
 ## Como funciona
 
@@ -125,7 +125,7 @@ As imagens ficam em `build/run/clientGameTest/screenshots/`.
 - `CloudField` define a densidade: ruído fractal de cobertura, um campo de tempestades em escala grande e ruído 3D de detalhe que molda laterais e topos. Cada coluna vira uma máscara de bits, um bit por camada.
 - `CloudMesher` gera em paralelo, em threads de segundo plano, só as faces visíveis (com operações de bits sobre as máscaras), em ordem do centro para fora. Cada face ocupa 8 bytes, já com a iluminação calculada: oclusão de ambiente, quanta nuvem há acima e quanta luz do sol chega até ela (um raio percorre a grade de voxels).
 - `WindField` define o vento local como um deslocamento limitado (parte rotacional para os redemoinhos, parte de gradiente para a convergência), e `FlowGrid` o amostra numa grade de 64 blocos. As nuvens são procuradas no ponto de onde o vento as trouxe, e a compressão do ar aumenta a cobertura. As velocidades vão no fim do buffer de faces, e o shader continua movendo cada coluna com o vento local entre uma reconstrução e outra. Detalhes em [docs/WIND_SIMULATION.md](docs/WIND_SIMULATION.md).
-- `TerrainHeightCache` guarda, na thread do cliente, a altura máxima de cada área de 4×4 blocos dos chunks que o cliente já carregou. Os chunks continuam na memória depois de descarregados, até cerca de 100 mil. A cada reconstrução sai uma cópia imutável (`TerrainGrid`), e a thread da malha calcula sobre ela dois campos: a altura suavizada em cones, que o deck de nuvens precisa vencer, e a distância até os picos mais altos que as nuvens conseguem subir. `CloudField` usa os dois para subir, cortar e abrir as colunas.
+- `TerrainHeightCache` guarda, na thread do cliente, a altura máxima de cada área de 4×4 blocos dos chunks que o cliente já carregou. Os chunks continuam na memória depois de descarregados, até cerca de 100 mil. A cada reconstrução sai uma cópia imutável (`TerrainGrid`), e a thread da malha calcula sobre ela dois campos: a altura suavizada em cones, que o deck de nuvens precisa vencer, e a distância até os picos mais altos que as nuvens conseguem subir. `CloudField` usa os dois para subir, cortar e abrir as colunas, ao longo de todo o caminho que cada coluna percorre com o vento até a próxima malha. Os shaders recebem também as alturas reais (sem suavização) num buffer atualizado algumas vezes por segundo (`TerrainCut`) e descartam o que fica abaixo delas.
 - O shader `volumetric_clouds.vsh` monta os cubos a partir desses bytes e combina a cor do céu, a luz do sol e o pôr do sol. Os pipelines reaproveitam os bind groups e os estágios OIT das nuvens vanilla.
 - Desempenho medido no teste: cerca de 730 mil faces e 140 ms por reconstrução da malha com céu parcialmente nublado, e cerca de 1 milhão de faces e 300 ms em tempestade, sempre fora da thread de renderização.
 

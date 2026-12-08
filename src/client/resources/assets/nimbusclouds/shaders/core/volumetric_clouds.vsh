@@ -18,6 +18,9 @@ layout(std140) uniform CloudInfo {
     ivec4 FlowGrid;    // local wind grid: x origin (cells), y spacing (cells), z nodes per side (0 = none), w byte offset
     vec4 FlowTime;     // x: seconds since the mesh was built, yz: wind offset at the camera (for inside faces), w: how much the camera is inside a cloud (0..1)
     vec4 LayerStyle;   // x: iridescence (nacreous clouds), y: soft shading (thin clouds lit through), z: distance over which haze builds up (the whole reach of this level), w: cloud level
+    vec4 TerrainCut;   // terrain heights (CloudTerrain): xy corner of the grid relative to the camera, z camera y, w cells per side (0 = none)
+    ivec4 StormGrid;   // grids over the column corners, y corners per side: x byte offset of the storm darkening, z of where the previous mesh left each corner (-1 = none)
+    vec4 Planet;       // x: how far clouds sink per square block of horizontal distance (the curve of the sky), yz: the mesh's centre cell
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -25,6 +28,7 @@ uniform isamplerBuffer CloudFaces;
 layout(location = 0) out float vertexDistance;
 layout(location = 1) out vec4 vertexColor;
 layout(location = 2) out float vertexFade;
+layout(location = 3) out vec3 relativePos;
 
 // Unit-cube corners for each face, same packing trick as vanilla's cloud shader:
 // bit (dir * 4 + vertex) of each constant is that corner's coordinate.
@@ -103,18 +107,48 @@ void main() {
     float sunVisible = mix(sun, 1.0, LayerStyle.y);
 
     vec3 faceCorner = corner(direction * 4 + (inside ? 3 - quadVertex : quadVertex));
-    vec3 pos = (faceCorner + vec3(cellX, cellY, cellZ)) * CellSize.xyz + CloudOffset.xyz;
+    // The dark base of a storm blends from corner to corner, so it fades into the clouds around it.
+    int gridCentre = StormGrid.y / 2 - 1;
+    ivec2 gridCorner = clamp(ivec2(cellX, cellZ) + ivec2(faceCorner.xz) + gridCentre, ivec2(0), ivec2(StormGrid.y - 1));
+    if (!inside && StormGrid.x >= 0) {
+        storm = float(fetchByte(StormGrid.x + gridCorner.y * StormGrid.y + gridCorner.x)) / 60.0;
+    }
+    // A voxel that comes with the new shape grows out of the middle of its cell, and one that goes
+    // shrinks into it: each at its own moment of the step, so the cloud billows instead of blinking.
+    // Cells in cloud space, the same from one mesh to the next.
+    ivec2 worldCell = ivec2(cellX, cellZ) + ivec2(Planet.yz);
+    float grown = 1.0;
+    if (change != 0) {
+        float start = 0.55 * hash(ivec3(worldCell.x, cellY, worldCell.y) * 13 + ivec3(5, 11, 3));
+        float g = smoothstep(start, start + 0.45, morph);
+        grown = change == 1 ? g : 1.0 - g;
+    }
+
+    vec3 shapeCorner = 0.5 + (faceCorner - 0.5) * grown;
+    vec3 pos = (shapeCorner + vec3(cellX, cellY, cellZ)) * CellSize.xyz + CloudOffset.xyz;
     // Each corner moves with the wind where it is. The wind is continuous, so corners shared by
     // neighbouring voxels move together and no crack opens between them (sampling once per column
     // left sub-pixel gaps that sparkled with sky).
     pos.xz += inside ? FlowTime.yz : flowAt(vec2(cellX, cellZ) + faceCorner.xz) * FlowTime.x;
+    // The wind had carried the previous mesh's voxels a little past whole cells: start from there and
+    // settle onto the cells over the step, so nothing jumps when this mesh takes over.
+    if (!inside && StormGrid.z >= 0) {
+        int b = StormGrid.z + (gridCorner.y * StormGrid.y + gridCorner.x) * 2;
+        vec2 settle = vec2(float(fetchByte(b)), float(fetchByte(b + 1))) / 200.0;
+        pos.xz += settle * CellSize.xz * (1.0 - smoothstep(0.0, 1.0, morph));
+    }
+    // The sky curves down with distance, as over a round planet: the farthest clouds touch the horizon.
+    pos.y -= Planet.x * dot(pos.xz, pos.xz);
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
+    relativePos = pos;
     vertexDistance = fog_spherical_distance(pos);
     // Clouds sink into the haze of the horizon with distance and only turn see-through at the very
     // end, where they are almost the colour of the sky. The detailed mesh hands over to the distant
     // one without any fade. Fog closing in (water, blindness, foggy places) cuts every level short.
     float horizontal = length(pos.xz);
-    bool restricted = FogCloudsEnd < CellSize.w * 0.95;
+    // Fog switched off (the debug toggle) leaves an empty fog buffer: nothing restricts sight then.
+    bool fogOff = FogColor.a <= 0.0;
+    bool restricted = !fogOff && FogCloudsEnd < CellSize.w * 0.95;
     float fadeEnd = SkyTint.w > 0.0 ? SkyTint.w : 1.0e9;
     float hazeEnd = LayerStyle.z;
     if (restricted) {
@@ -149,13 +183,20 @@ void main() {
     color = mix(color, color * mix(vec3(1.0), SunsetColor.rgb * 1.2, glow), SunsetColor.w);
 
     // A touch of per-voxel variation, like the uneven surface of a real cloud.
-    color *= 1.0 + detail * (0.04 * hash(ivec3(cellX, cellY, cellZ) * 7 + ivec3(direction)) - 0.02);
+    // The wind has moved this voxel from another cell over the step: blend from that cell's touch.
+    float variation = hash(ivec3(worldCell.x, cellY, worldCell.y) * 7 + ivec3(direction));
+    if (!inside && FlowGrid.z >= 2 && morph < 1.0) {
+        ivec2 oldCell = worldCell - ivec2(round(flowAt(vec2(cellX, cellZ) + 0.5) * 10.0 / CellSize.x));
+        variation = mix(hash(ivec3(oldCell.x, cellY, oldCell.y) * 7 + ivec3(direction)), variation, morph);
+    }
+
+    color *= 1.0 + detail * (0.04 * variation - 0.02);
 
     color *= mix(vec3(1.0), vec3(0.40, 0.42, 0.48), storm);
 
     float alpha = clamp(CloudColor.a * 1.3, 0.0, 1.0) * CloudOffset.w;
     if (change != 0) {
-        alpha *= change == 1 ? morph : 1.0 - morph;
+        alpha *= smoothstep(0.0, 0.35, grown);
     }
 
     // Nacreous clouds: pastel rainbow bands, faint by day, glowing around sunrise and sunset.
@@ -176,6 +217,6 @@ void main() {
     // Aerial perspective: far clouds sink into the colour of the horizon instead of turning see-through.
     // Giant storms stand out from far away, as they do over the plains on a summer evening.
     float hazeMax = LayerStyle.w > 3.5 ? 0.55 : 0.8;
-    color = mix(color, FogColor.rgb, hazeMax * smoothstep(hazeEnd * 0.12, hazeEnd, horizontal));
+    color = mix(color, FogColor.rgb, fogOff ? 0.0 : hazeMax * smoothstep(hazeEnd * 0.12, hazeEnd, horizontal));
     vertexColor = vec4(color, alpha);
 }

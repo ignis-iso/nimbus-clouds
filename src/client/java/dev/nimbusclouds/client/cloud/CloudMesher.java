@@ -23,6 +23,8 @@ import java.util.stream.IntStream;
  */
 public final class CloudMesher {
 	public static final int BYTES_PER_FACE = 8;
+	/** Columns store how stormy they are in this many steps; faces carry it in 4 (2 bits). */
+	public static final int STORM_FINE = 60;
 	public static final int MAX_RADIUS = 640;
 
 	private static final int DIR_DOWN = 0;
@@ -64,17 +66,26 @@ public final class CloudMesher {
 	 * @param flow       local wind around this mesh, or null when the wind is uniform
 	 * @param flowOffset byte offset of the flow grid in {@code faces}
 	 * @param byteLength bytes of {@code faces} to upload
+	 * @param stormOffset byte offset in {@code faces} of the storm darkening at every corner of the
+	 *                    columns, smoothed (see {@link #stormCorners}); -1 when nothing is stormy
+	 * @param settleOffset byte offset in {@code faces} of where each corner of the columns stood at the
+	 *                     end of the previous mesh (see {@link #settleCorners}); -1 without a previous mesh
 	 */
 	public record Mesh(
 		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, byte[] faces, int faceCount, FlowGrid flow, int flowOffset,
-		int byteLength, TerrainContext terrain, long[] masks, byte[] storms, int fadingFaces
+		int byteLength, TerrainContext terrain, long[] masks, byte[] storms, int fadingFaces, int stormOffset, int settleOffset
 	) {
 		/** Storm level of a column, 0..3, relative to the mesh centre (0 outside the mesh). */
 		public int storm(int dx, int dz) {
 			int size = 2 * this.radius + 3;
 			int x = dx + this.radius + 1;
 			int z = dz + this.radius + 1;
-			return x < 0 || z < 0 || x >= size || z >= size ? 0 : this.storms[x + z * size];
+			return x < 0 || z < 0 || x >= size || z >= size ? 0 : stormLevel(this.storms[x + z * size]);
+		}
+
+		/** Corners per side of the grids at {@link #stormOffset} and {@link #settleOffset}. */
+		public int stormSide() {
+			return 2 * this.radius + 4;
 		}
 
 		/** Whether this mesh sampled a column (relative to its centre): inside its circle and outside its hole. */
@@ -90,6 +101,47 @@ public final class CloudMesher {
 			int z = dz + this.radius + 1;
 			return x < 0 || z < 0 || x >= size || z >= size ? 0L : this.masks[x + z * size];
 		}
+	}
+
+	/** A column's storm value (0..{@link #STORM_FINE}) as a level 0..3. */
+	static int stormLevel(int fine) {
+		return (fine * 3 + STORM_FINE / 2) / STORM_FINE;
+	}
+
+	/**
+	 * Storm darkening at every corner of the grid's columns, averaged over the 4×4 columns around it:
+	 * the vertex shader blends it across each face, so the dark base of a storm cell fades smoothly into
+	 * the clouds around it instead of stepping column by column. Corner (u, v) is the corner between
+	 * columns u - 1 and u of the grid, so the grid has one more corner than columns on each side.
+	 */
+	private static byte[] stormCorners(Grid grid) {
+		int n = grid.size;
+		int side = n + 1;
+		int[] rows = new int[side * n];
+		for (int z = 0; z < n; z++) {
+			for (int u = 0; u < side; u++) {
+				int sum = 0;
+				for (int x = u - 2; x <= u + 1; x++) {
+					sum += grid.storms[Math.max(0, Math.min(n - 1, x)) + z * n];
+				}
+
+				rows[u + z * side] = sum;
+			}
+		}
+
+		byte[] corners = new byte[side * side];
+		for (int v = 0; v < side; v++) {
+			for (int u = 0; u < side; u++) {
+				int sum = 0;
+				for (int z = v - 2; z <= v + 1; z++) {
+					sum += rows[u + Math.max(0, Math.min(n - 1, z)) * side];
+				}
+
+				corners[u + v * side] = (byte) ((sum + 8) / 16);
+			}
+		}
+
+		return corners;
 	}
 
 	/** Column offsets inside the circle, packed as (dx, dz) shorts, sorted by distance from the centre. */
@@ -126,6 +178,11 @@ public final class CloudMesher {
 		final byte[] storms;
 		/** The previous shape step's voxels, moved to where the wind has carried them; null: no fade. */
 		long[] previous;
+		/**
+		 * Per column (x, z): how far, in cells, the previous mesh had carried its voxels past the column
+		 * they land in (the wind moves them smoothly, the new mesh puts them back on whole cells).
+		 */
+		float[] settle;
 
 		Grid(int radius) {
 			this.radius = radius;
@@ -247,7 +304,20 @@ public final class CloudMesher {
 		}
 
 		int flowOffset = total * BYTES_PER_FACE;
-		int byteLength = flowOffset + (flow == null ? 0 : flow.byteLength());
+		boolean stormy = false;
+		for (byte storm : grid.storms) {
+			if (storm > 0) {
+				stormy = true;
+				break;
+			}
+		}
+
+		byte[] stormCorners = stormy ? stormCorners(grid) : null;
+		byte[] settleCorners = grid.settle != null ? settleCorners(grid) : null;
+		int stormOffset = stormy ? flowOffset + (flow == null ? 0 : flow.byteLength()) : -1;
+		int settleOffset = settleCorners == null ? -1 : flowOffset + (flow == null ? 0 : flow.byteLength()) + (stormy ? stormCorners.length : 0);
+		int byteLength = flowOffset + (flow == null ? 0 : flow.byteLength()) + (stormy ? stormCorners.length : 0)
+			+ (settleCorners == null ? 0 : settleCorners.length);
 		byte[] faces = new byte[Math.max(BYTES_PER_FACE, byteLength)];
 		int pos = 0;
 		for (FaceWriter part : parts) {
@@ -264,7 +334,17 @@ public final class CloudMesher {
 			flow.writeBytes(faces, flowOffset);
 		}
 
-		return new Mesh(shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks, grid.storms, fadingTotal);
+		if (stormy) {
+			System.arraycopy(stormCorners, 0, faces, stormOffset, stormCorners.length);
+		}
+
+		if (settleCorners != null) {
+			System.arraycopy(settleCorners, 0, faces, settleOffset, settleCorners.length);
+		}
+
+		return new Mesh(
+			shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, grid.masks, grid.storms, fadingTotal, stormOffset, settleOffset
+		);
 	}
 
 	/**
@@ -274,6 +354,7 @@ public final class CloudMesher {
 	 */
 	private static long[] previousVoxels(Grid grid, Mesh old, CloudShape shape, int centerX, int centerZ, int r, int skip2) {
 		long[] previous = new long[grid.masks.length];
+		float[] settle = new float[grid.masks.length * 2];
 		double cellsPerStep = FlowGrid.STEP_SECONDS / shape.cellWidth();
 		int r2 = (r + 1) * (r + 1);
 		POOL.submit(() -> IntStream.rangeClosed(-r - 1, r + 1).parallel().forEach(dz -> {
@@ -287,16 +368,56 @@ public final class CloudMesher {
 				int i = grid.index(dx, dz);
 				int ox = centerX + dx - old.centerX();
 				int oz = centerZ + dz - old.centerZ();
+				float restX = 0.0F;
+				float restZ = 0.0F;
 				if (old.flow() != null) {
 					old.flow().sample(ox + 0.5, oz + 0.5, sample);
-					ox -= (int) Math.round(sample[2] * cellsPerStep);
-					oz -= (int) Math.round(sample[3] * cellsPerStep);
+					double cellsX = sample[2] * cellsPerStep;
+					double cellsZ = sample[3] * cellsPerStep;
+					ox -= (int) Math.round(cellsX);
+					oz -= (int) Math.round(cellsZ);
+					restX = (float) (cellsX - Math.round(cellsX));
+					restZ = (float) (cellsZ - Math.round(cellsZ));
 				}
 
-				previous[i] = old.covers(ox, oz) ? old.column(ox, oz) : grid.masks[i];
+				boolean covered = old.covers(ox, oz);
+				previous[i] = covered ? old.column(ox, oz) : grid.masks[i];
+				settle[2 * i] = covered ? restX : 0.0F;
+				settle[2 * i + 1] = covered ? restZ : 0.0F;
 			}
 		})).join();
+		grid.settle = settle;
 		return previous;
+	}
+
+	/**
+	 * Where the previous mesh had carried each corner of the columns, as an offset from the corner in
+	 * 1/200 of a cell (two signed bytes, x then z), averaged over the four columns around it so
+	 * neighbouring voxels move together. The new mesh starts from there and settles onto whole cells
+	 * over the step, so the clouds never jump when one mesh replaces the other.
+	 */
+	private static byte[] settleCorners(Grid grid) {
+		int n = grid.size;
+		int side = n + 1;
+		byte[] corners = new byte[side * side * 2];
+		for (int v = 0; v < side; v++) {
+			for (int u = 0; u < side; u++) {
+				float x = 0.0F;
+				float z = 0.0F;
+				for (int b = v - 1; b <= v; b++) {
+					for (int a = u - 1; a <= u; a++) {
+						int i = Math.max(0, Math.min(n - 1, a)) + Math.max(0, Math.min(n - 1, b)) * n;
+						x += grid.settle[2 * i];
+						z += grid.settle[2 * i + 1];
+					}
+				}
+
+				corners[2 * (u + v * side)] = (byte) Math.max(-127, Math.min(127, Math.round(x * 50.0F)));
+				corners[2 * (u + v * side) + 1] = (byte) Math.max(-127, Math.min(127, Math.round(z * 50.0F)));
+			}
+		}
+
+		return corners;
 	}
 
 	private static void emitColumn(Grid grid, FaceWriter out, FaceWriter fading, int dx, int dz, float[] light) {
@@ -307,7 +428,7 @@ public final class CloudMesher {
 			return;
 		}
 
-		int storm = grid.storms[i];
+		int storm = stormLevel(grid.storms[i]);
 		long[] masks = grid.masks;
 		int size = grid.size;
 		if (m == p && grid.previous == null) {
@@ -339,21 +460,25 @@ public final class CloudMesher {
 			}
 		}
 
+		// Voxels that come or go grow out of the middle of their cell or shrink into it (see the vertex
+		// shader), so each one is a closed box: faces towards everything but voxels of its own kind.
 		if (appearing != 0L) {
 			int flags = stormBits | APPEARING;
-			emitFlagged(grid, fading, m, appearing & ~(m >>> 1), dx, dz, DIR_UP, flags, light, SHADE_NEW);
-			emitFlagged(grid, fading, m, appearing & ~(m << 1), dx, dz, DIR_DOWN, flags, light, SHADE_NEW);
+			emitFlagged(grid, fading, m, appearing & ~(appearing >>> 1), dx, dz, DIR_UP, flags, light, SHADE_NEW);
+			emitFlagged(grid, fading, m, appearing & ~(appearing << 1), dx, dz, DIR_DOWN, flags, light, SHADE_NEW);
 			for (int k = 0; k < 4; k++) {
-				emitFlagged(grid, fading, m, appearing & ~masks[neighbours[k]], dx, dz, dirs[k], flags, light, SHADE_NEW);
+				int n = neighbours[k];
+				emitFlagged(grid, fading, m, appearing & ~(masks[n] & ~previous[n]), dx, dz, dirs[k], flags, light, SHADE_NEW);
 			}
 		}
 
 		if (vanishing != 0L) {
 			int flags = stormBits | VANISHING;
-			emitFlagged(grid, fading, p, vanishing & ~(p >>> 1), dx, dz, DIR_UP, flags, light, SHADE_OLD);
-			emitFlagged(grid, fading, p, vanishing & ~(p << 1), dx, dz, DIR_DOWN, flags, light, SHADE_OLD);
+			emitFlagged(grid, fading, p, vanishing & ~(vanishing >>> 1), dx, dz, DIR_UP, flags, light, SHADE_OLD);
+			emitFlagged(grid, fading, p, vanishing & ~(vanishing << 1), dx, dz, DIR_DOWN, flags, light, SHADE_OLD);
 			for (int k = 0; k < 4; k++) {
-				emitFlagged(grid, fading, p, vanishing & ~previous[neighbours[k]], dx, dz, dirs[k], flags, light, SHADE_OLD);
+				int n = neighbours[k];
+				emitFlagged(grid, fading, p, vanishing & ~(previous[n] & ~masks[n]), dx, dz, dirs[k], flags, light, SHADE_OLD);
 			}
 		}
 	}
@@ -458,7 +583,7 @@ public final class CloudMesher {
 				for (int y = Math.max(0, camY - 1); y <= Math.min(mesh.shape().layers() - 1, camY + 1); y++) {
 					if ((column >>> y & 1L) != 0L) {
 						for (int dir = 0; dir < 6; dir++) {
-							out.put(x, y, z, 1, dir | storm[0] << 3, 8, 6 | 6 << 4);
+							out.put(x, y, z, 1, dir | stormLevel(storm[0]) << 3, 8, 6 | 6 << 4);
 						}
 					}
 				}

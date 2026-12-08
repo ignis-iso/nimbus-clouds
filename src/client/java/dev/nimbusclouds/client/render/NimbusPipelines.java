@@ -1,11 +1,14 @@
 package dev.nimbusclouds.client.render;
 
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.UniformType;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.oit.OitPipelineSet;
@@ -18,12 +21,18 @@ import net.minecraft.resources.Identifier;
 public final class NimbusPipelines {
 	private static final Identifier SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/volumetric_clouds");
 
+	/** Heights of the terrain around the camera (see TerrainCut): nothing is drawn below them. */
+	private static final BindGroupLayout TERRAIN = BindGroupLayout.builder()
+		.withUniform("CloudTerrain", UniformType.TEXEL_BUFFER, GpuFormat.R16_SINT)
+		.build();
+
 	private static final RenderPipeline.Snippet SNIPPET = RenderPipeline.builder(RenderPipelines.MATRICES_FOG_SNIPPET)
 		.withVertexShader(SHADER)
 		.withFragmentShader(SHADER)
 		.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
 		.withPrimitiveTopology(PrimitiveTopology.QUADS)
 		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
+		.withBindGroupLayout(TERRAIN)
 		.withDepthStencilState(DepthStencilState.DEFAULT)
 		.buildSnippet();
 
@@ -34,6 +43,7 @@ public final class NimbusPipelines {
 		.withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
 		.withBindGroupLayout(BindGroupLayouts.FOG)
 		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
+		.withBindGroupLayout(TERRAIN)
 		.buildSnippet();
 
 	private static final Identifier RAIN_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/rain_shafts");
@@ -45,6 +55,7 @@ public final class NimbusPipelines {
 		.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
 		.withPrimitiveTopology(PrimitiveTopology.QUADS)
 		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
+		.withBindGroupLayout(TERRAIN)
 		.withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
 		.withCull(false)
 		.buildSnippet();
@@ -56,6 +67,7 @@ public final class NimbusPipelines {
 		.withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
 		.withBindGroupLayout(BindGroupLayouts.FOG)
 		.withBindGroupLayout(BindGroupLayouts.CLOUD_INFO)
+		.withBindGroupLayout(TERRAIN)
 		.withCull(false)
 		.buildSnippet();
 

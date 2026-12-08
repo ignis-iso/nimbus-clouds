@@ -15,11 +15,23 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 	public void runTest(ClientGameTestContext context) {
 		// The test harness starts with clouds switched off.
 		context.runOnClient(mc -> mc.options.cloudStatus().set(CloudStatus.FANCY));
+		// No vanilla fog (the F3 debug toggle): it would hide and tint what the screenshots compare.
+		context.runOnClient(mc -> {
+			if (net.minecraft.client.renderer.fog.FogRenderer.toggleFog()) {
+				net.minecraft.client.renderer.fog.FogRenderer.toggleFog();
+			}
+		});
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getConnection().waitForChunksRender();
 			world.getServer().runCommand("gamerule advance_time false");
 			world.getServer().runCommand("gamemode spectator @a");
 			world.getServer().runCommand("weather clear");
+
+			// NIMBUS_FOCUS=1 runs only the storm-base and terrain-cut shots, for quick iteration.
+			if (System.getenv("NIMBUS_FOCUS") != null) {
+				focusShots(context, world);
+				return;
+			}
 
 			shot(context, world, "time set 3000", "tp @a 0 160 0 -60 -20", "1_day_below");
 			shot(context, world, "time set 6000", "tp @a 0 300 0 -60 20", "2_noon_above");
@@ -135,6 +147,70 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			context.takeScreenshot("9_config_screen");
 			context.setScreen(() -> null);
 		}
+	}
+
+	/** Under a giant storm, then a hollow tower standing in the clouds, seen from outside and from inside. */
+	private static void focusShots(ClientGameTestContext context, TestSingleplayerContext world) {
+		setConfig(context, "stormFrequency", 1.0);
+		shot(context, world, "time set 6000", "tp @a 0 300 0 -60 20", "f0_storms");
+		double[] giant = findGiant(context);
+		if (giant != null) {
+			int gx = (int) giant[0];
+			int gz = (int) giant[1];
+			System.out.printf("[nimbus-test] giant at %d,%d height=%.0f tower=%.0f anvil=%.0f%n", gx, gz, giant[2], giant[3], giant[4]);
+			setConfig(context, "coverage", 0.3);
+			int off = (int) (giant[3] * 1.6 + 300);
+			shot(context, world, "time set 11500", "tp @a " + (gx - off) + " -40 " + gz + " -90 -22", "f1_giant_base_evening");
+			shot(context, world, "time set 6000", "tp @a " + (gx - off) + " -40 " + gz + " -90 -22", "f2_giant_base_noon");
+			shot(context, world, "time set 6000", "tp @a " + (gx - (int) (giant[3] * 0.6)) + " -40 " + gz + " -90 -45", "f3_giant_base_near");
+			setConfig(context, "coverage", 0.5);
+		}
+
+		int[] storm = findRain(context);
+		if (storm != null) {
+			shot(context, world, "time set 6000", "tp @a " + (storm[0] - 700) + " -40 " + storm[1] + " -90 -14", "f4_storm_base");
+		}
+
+		setConfig(context, "stormFrequency", 0.35);
+		setFlag(context, "giantStorms", false);
+		// The far clouds sink to the horizon, as over a round planet.
+		context.runOnClient(mc -> mc.options.renderDistance().set(16));
+		context.waitTicks(100);
+		farShot(context, world, "tp @a 0 -50 0 -60 0", "f3h_horizon_ground");
+		world.getServer().runCommand("time set 12000");
+		world.getServer().runCommand("tp @a 0 -50 0 90 0");
+		context.waitTicks(100);
+		context.takeScreenshot("f3i_horizon_sunset");
+		farShot(context, world, "tp @a 0 600 0 -60 0", "f3j_horizon_above");
+		context.runOnClient(mc -> mc.options.renderDistance().set(5));
+		setFlag(context, "giantStorms", true);
+		setConfig(context, "coverage", 0.75);
+		// A hollow tower (x 20..44, z -12..12) from the ground up through the clouds (base about y=192),
+		// with a window band at y 196..206 on its west side.
+		world.getServer().runCommand("forceload add -64 -64 128 64");
+		fill(world, 20, -60, -12, 44, 240, 12, "stone");
+		fill(world, 22, -59, -10, 42, 238, 10, "air");
+		fill(world, 20, 196, -8, 21, 206, 8, "glass");
+		context.runOnClient(mc -> mc.options.renderDistance().set(8));
+		world.getServer().runCommand("tp @a 32 250 0");
+		context.waitTicks(400);
+		// Over several wind steps: the clouds drift past the tower and must never cross it.
+		for (int i = 0; i < 3; i++) {
+			farShot(context, world, "tp @a -30 150 -40 -57 -22", "f5_tower_below_" + i);
+			farShot(context, world, "tp @a -20 420 -40 -57 55", "f6_tower_above_" + i);
+			farShot(context, world, "tp @a 40 201 0 90 0", "f7_tower_inside_window_" + i);
+			farShot(context, world, "tp @a 40 200 6 135 -10", "f8_tower_inside_corner_" + i);
+		}
+
+		// Shape changes next to the tower (growing voxels must stay out of it), then in the open sky.
+		world.getServer().runCommand("tp @a -30 150 -40 -57 -22");
+		for (int frame = 0; frame < 12; frame++) {
+			context.waitTicks(20);
+			context.takeScreenshot(String.format("f9_tower_morph_%02d", frame));
+		}
+
+		context.runOnClient(mc -> mc.options.renderDistance().set(5));
+		morphBurst(context, world, "f10_morph");
 	}
 
 	private static void shot(ClientGameTestContext context, TestSingleplayerContext world, String time, String tp, String name) {

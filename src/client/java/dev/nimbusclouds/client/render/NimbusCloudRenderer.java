@@ -65,7 +65,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	public static final NimbusCloudRenderer INSTANCE = new NimbusCloudRenderer();
 
 	private static final Logger LOGGER = LogUtils.getLogger();
-	private static final int UBO_SIZE = 9 * 16;
+	private static final int UBO_SIZE = 12 * 16;
 	/** How much the heaviest rain dims what is behind it, per block: about 150 blocks of visibility. */
 	private static final float RAIN_EXTINCTION = 0.007F;
 	/** What a build of one level produced. */
@@ -79,8 +79,13 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private static final double EVOLUTION_STEP_SECONDS = FlowGrid.STEP_SECONDS;
 	/** Testing aid: false makes each shape step pop in at once, as before the morph. */
 	public static boolean shapeMorph = true;
-	/** Newly loaded terrain eases its effect in over this long, so clouds never pop. */
-	private static final long TERRAIN_FADE_IN_MILLIS = 20_000L;
+	/**
+	 * Newly loaded terrain eases its effect on the cloud shapes in over this long, so they do not pop.
+	 * The shaders cut the clouds at the real terrain meanwhile (see {@link TerrainCut}).
+	 */
+	private static final long TERRAIN_FADE_IN_MILLIS = 4_000L;
+	/** Giant storms are much wider than the loaded world: their terrain snapshot stops here, in blocks. */
+	private static final double GIANT_TERRAIN_BLOCKS = 1024.0;
 	private static final int INSIDE_BYTES = 6 * 27 * CloudMesher.BYTES_PER_FACE;
 	private static final float INSIDE_FADE_SECONDS = 0.5F;
 	private static final long IDLE_RELEASE_NANOS = 5_000_000_000L;
@@ -89,6 +94,14 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** Light under a thick cloud, as a fraction of the open-sky light. */
 	private static final float SHADE_DEPTH = 0.45F;
 	private static final float SHADE_SECONDS = 1.2F;
+	/**
+	 * The clouds curve down with distance like the sky over a round planet, so the farthest ones sink to
+	 * the horizon and touch the land there. The curvature is set so that the base of the low clouds
+	 * reaches this far below sea level at 70% of their reach, before they fade out (wherever the camera is)...
+	 */
+	private static final double HORIZON_SINK = 40.0;
+	/** ...but never curves more than a planet this big, in blocks: nearby clouds stay flat. */
+	private static final double MIN_PLANET_RADIUS = 16000.0;
 	/** Distant clouds never reach further than this, in blocks. */
 	private static final int MAX_FAR_BLOCKS = 16384;
 	/** The distant mesh's cells grow so its radius stays within this many cells. */
@@ -117,6 +130,12 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private volatile float skyShade = 1.0F;
 	private long lastShadeNanos = System.nanoTime();
 	private String lastPrepareInfo = "never";
+	/** Terrain heights for the shaders: no cloud or rain below them. */
+	private final TerrainCut terrainCut = new TerrainCut();
+	/** How far a cloud sinks per square block of horizontal distance: 1 / (2 × planet radius). */
+	private float curvature;
+	/** The shaders' TerrainCut vector for this frame. */
+	private float[] terrainUniform = new float[4];
 	private long lastPrepareNanos = System.nanoTime();
 
 	private NimbusCloudRenderer() {
@@ -205,6 +224,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		for (Layer layer : this.layers) {
 			layer.release();
 		}
+
+		this.terrainCut.close();
 	}
 
 	public void prepare(
@@ -246,6 +267,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		double cloudBottom = bottomY + config.heightOffset;
 		this.deckBottomY = cloudBottom;
 		LightState light = computeLight(minecraft, config, partialTicks, rain);
+		this.terrainCut.update(config.terrainInteraction, cameraPos);
+		this.terrainUniform = this.terrainCut.uniform(cameraPos);
 		int radiusBlocks = Math.min(range * 16, config.maxDistance);
 		if (cloudStatus == CloudStatus.FAST) {
 			radiusBlocks /= 2;
@@ -256,6 +279,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		int farBlocks = config.farDistance <= 0 ? 0 : Math.min(MAX_FAR_BLOCKS, distant > 0 ? distant : config.farDistance);
 
 		boolean farActive = farBlocks >= radiusBlocks * 1.25;
+		// The low clouds' reach decides how round the sky is: their far edge sinks into the horizon.
+		double horizon = 0.7 * (farActive ? farBlocks : radiusBlocks);
+		double sink = Math.max(0.0, cloudBottom - level.getSeaLevel()) + HORIZON_SINK;
+		this.curvature = (float) (1.0 / (2.0 * Math.max(MIN_PLANET_RADIUS, horizon * horizon / (2.0 * sink))));
 
 		long seed = ((BiomeManagerAccessor) level.getBiomeManager()).nimbusclouds$getBiomeZoomSeed();
 		seed ^= level.dimension().identifier().hashCode() * 0x9E3779B97F4A7C15L;
@@ -306,7 +333,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			if (m != null && layer.meshFaces > 0) {
 				// Mesh radius plus the drift before the next rebuild, and the height above the camera.
 				double horizontal = (m.radius() + 2.0) * m.shape().cellWidth() + REBUILD_DRIFT_BLOCKS * 2.0;
-				double vertical = Math.abs(cloudBottom + layer.kind.altitude - cameraPos.y) + m.shape().layers() * m.shape().cellHeight();
+				double vertical = Math.abs(cloudBottom + layer.kind.altitude - cameraPos.y) + m.shape().layers() * m.shape().cellHeight()
+					+ this.curvature * horizontal * horizontal;
 				farthest = Math.max(farthest, (float) Math.hypot(horizontal, vertical));
 			}
 		}
@@ -618,19 +646,25 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			if (stale && this.pending == null) {
 				int revision = NimbusConfig.revision();
 				// Heights are copied here, on the render thread; the heavy terrain work happens on the worker.
-				TerrainGrid terrainGrid = config.terrainInteraction && this.kind == CloudKind.CUMULUS && !this.far
-					? TerrainHeightCache.INSTANCE.snapshot(cameraPos.x, cameraPos.z, radius * (double) shape.cellWidth() + TerrainContext.PART_WIDTH, TERRAIN_FADE_IN_MILLIS)
+				boolean giant = this.kind == CloudKind.CUMULONIMBUS;
+				double terrainBlocks = radius * (double) shape.cellWidth() + TerrainContext.PART_WIDTH;
+				TerrainGrid terrainGrid = config.terrainInteraction && (this.kind == CloudKind.CUMULUS || giant) && !this.far
+					? TerrainHeightCache.INSTANCE.snapshot(
+						cameraPos.x, cameraPos.z, giant ? Math.min(terrainBlocks, GIANT_TERRAIN_BLOCKS) : terrainBlocks, TERRAIN_FADE_IN_MILLIS
+					)
 					: TerrainGrid.EMPTY;
 				// Where cloud space sat over the world when this mesh's wind step began.
 				double windOffsetX = Math.cos(windAngle) * speed * shape.windTime();
 				double windOffsetZ = Math.sin(windAngle) * speed * shape.windTime();
+				double windX = Math.cos(windAngle) * speed;
+				double windZ = Math.sin(windAngle) * speed;
 				CloudMesher.Mesh fadeFrom = this.fadeBase(current, shape);
 				boolean withRain = config.distantRain && (this.kind == CloudKind.CUMULUS || this.kind == CloudKind.CUMULONIMBUS);
 				this.pending = CompletableFuture.supplyAsync(() -> {
 					long start = System.nanoTime();
 					TerrainContext terrain = terrainGrid.isEmpty()
 						? null
-						: TerrainContext.create(terrainGrid, windOffsetX, windOffsetZ, base, shape.thickness());
+						: TerrainContext.create(terrainGrid, windOffsetX, windOffsetZ, base, shape.thickness(), windX, windZ);
 					CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius, innerRadius, terrain, fadeFrom);
 					RainShafts.Faces rain = withRain ? RainShafts.build(built, this.kind == CloudKind.CUMULONIMBUS) : RainShafts.Faces.EMPTY;
 					this.lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
@@ -774,6 +808,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			double windAngle = Math.toRadians(config.windDirection);
 			double slant = 0.1 + 0.08 * Math.min(1.0, config.windSpeed / 3.0);
 			float seconds = (float) ((System.nanoTime() / 1.0E9) % 3600.0);
+			float[] terrain = NimbusCloudRenderer.this.terrainUniform;
 			try (GpuBufferSlice.MappedView view = this.rainUbo.currentBuffer().map(false, true)) {
 				Std140Builder.intoBuffer(view.data())
 					.putVec4(ARGB.vector4fFromARGB32(color))
@@ -789,7 +824,9 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 					.putVec4(light.tint().x(), light.tint().y(), light.tint().z(), this.fadesOut ? (float) current.radius() * shape.cellWidth() : 0.0F)
 					.putIVec4(current.flow() == null ? 0 : current.flow().origin(), FlowGrid.SPACING, current.flow() == null ? 0 : current.flow().side(), this.rain.flowOffset())
 					.putVec4(sinceBuild, seconds, (float) (Math.cos(windAngle) * slant), (float) (Math.sin(windAngle) * slant))
-					.putVec4((float) config.opacity, this.hazeBlocks, this.vanillaRange, RAIN_EXTINCTION);
+					.putVec4((float) config.opacity, this.hazeBlocks, this.vanillaRange, RAIN_EXTINCTION)
+					.putVec4(terrain[0], terrain[1], terrain[2], terrain[3])
+					.putVec4(NimbusCloudRenderer.this.curvature, 0.0F, 0.0F, 0.0F);
 			}
 		}
 
@@ -839,6 +876,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				this.ubo = new MappableRingBuffer(() -> "Nimbus cloud UBO", USAGE_UBO, UBO_SIZE);
 			}
 
+			float[] terrain = NimbusCloudRenderer.this.terrainUniform;
 			try (GpuBufferSlice.MappedView view = this.ubo.currentBuffer().map(false, true)) {
 				Std140Builder.intoBuffer(view.data())
 					.putVec4(cloudColor)
@@ -859,7 +897,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 						current.flowOffset()
 					)
 					.putVec4(sinceBuild, flowX, flowZ, this.insideAmount)
-					.putVec4(this.kind.iridescence, this.kind.softShading, this.hazeBlocks, this.kind.ordinal());
+					.putVec4(this.kind.iridescence, this.kind.softShading, this.hazeBlocks, this.kind.ordinal())
+					.putVec4(terrain[0], terrain[1], terrain[2], terrain[3])
+					.putIVec4(current.stormOffset(), current.stormSide(), current.settleOffset(), 0)
+					.putVec4(NimbusCloudRenderer.this.curvature, current.centerX(), current.centerZ(), 0.0F);
 			}
 		}
 
@@ -1093,6 +1134,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
 		renderPass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
 		renderPass.setUniform("DynamicTransforms", dynamicTransforms);
+		renderPass.setUniform("CloudTerrain", this.terrainCut.buffer());
 		renderPass.setIndexBuffer(indices.getBuffer(), indices.type());
 		renderPass.setVertexBuffer(0, null);
 		for (Layer layer : this.drawOrder) {
@@ -1108,6 +1150,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				if (!fadingPipelineSet) {
 					renderPass.setPipeline(RenderSystem.getCompiledPipeline(fadingPipeline));
 					renderPass.setUniform("DynamicTransforms", dynamicTransforms);
+					renderPass.setUniform("CloudTerrain", this.terrainCut.buffer());
 					fadingPipelineSet = true;
 				}
 
@@ -1122,6 +1165,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				if (!rainPipelineSet) {
 					renderPass.setPipeline(RenderSystem.getCompiledPipeline(rainPipeline));
 					renderPass.setUniform("DynamicTransforms", dynamicTransforms);
+					renderPass.setUniform("CloudTerrain", this.terrainCut.buffer());
 					rainPipelineSet = true;
 				}
 
@@ -1227,5 +1271,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		for (Layer layer : this.layers) {
 			layer.close();
 		}
+
+		this.terrainCut.close();
 	}
 }
