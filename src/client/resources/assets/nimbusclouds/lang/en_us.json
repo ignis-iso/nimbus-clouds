@@ -25,5 +25,6 @@
 	"nimbusclouds.config.stratosphericClouds": "Stratospheric clouds",
 	"nimbusclouds.config.farDistance": "Distant clouds",
 	"nimbusclouds.config.farDistance.off": "Off",
-	"nimbusclouds.config.farDistance.auto": "follows DH/Voxy"
+	"nimbusclouds.config.farDistance.auto": "follows DH/Voxy",
+	"nimbusclouds.config.cloudShade": "Clouds dim the sunlight"
 }

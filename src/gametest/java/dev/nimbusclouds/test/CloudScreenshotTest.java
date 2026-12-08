@@ -34,6 +34,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			setInt(context, "farDistance", 0);
 			shot(context, world, "time set 6000", "tp @a 0 420 0 -60 6", "6e_far_off");
 			setInt(context, "farDistance", 4096);
+			// Sky light dims under the clouds (visual only); compare with the effect off.
+			shot(context, world, "time set 6000", "tp @a 0 -58 0 -60 -10", "6f_ground_shade");
+			setFlag(context, "cloudShade", false);
+			context.waitTicks(60);
+			shot(context, world, "time set 6000", "tp @a 0 -58 0 -60 -10", "6g_ground_shade_off");
+			setFlag(context, "cloudShade", true);
 			// Same spot seen from straight above, 30 s apart: columns drift with their local wind.
 			shot(context, world, "time set 6000", "tp @a 0 480 0 0 90", "6b_top_t0");
 			context.waitTicks(500);

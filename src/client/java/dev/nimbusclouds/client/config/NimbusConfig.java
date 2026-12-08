@@ -61,6 +61,8 @@ public final class NimbusConfig {
 	public double midClouds = 0.3;
 	/** Coverage of the high cirrus layer, 0..1 (0 hides it). */
 	public double highClouds = 0.4;
+	/** Visual only: sunlight (and moonlight) dims while a cloud passes in front of the sun. */
+	public boolean cloudShade = true;
 	/** Rare, very high nacreous clouds that shine in rainbow colours at sunrise and sunset. */
 	public boolean stratosphericClouds = true;
 	/** Cap on cloud view distance, in blocks. The vanilla "Cloud Distance" option also applies. */

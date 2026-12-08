@@ -72,6 +72,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private static final int INSIDE_BYTES = 6 * 27 * CloudMesher.BYTES_PER_FACE;
 	private static final float INSIDE_FADE_SECONDS = 0.5F;
 	private static final long IDLE_RELEASE_NANOS = 5_000_000_000L;
+	/** Where the sun-shade rays start around the camera, in blocks: a soft edge instead of a hard one. */
+	private static final int[][] SHADE_SAMPLES = {{0, 0}, {10, 0}, {-10, 0}, {0, 10}, {0, -10}, {7, 7}, {-7, -7}, {7, -7}, {-7, 7}};
+	/** Light under a thick cloud, as a fraction of the open-sky light. */
+	private static final float SHADE_DEPTH = 0.45F;
+	private static final float SHADE_SECONDS = 1.2F;
 	/** Distant clouds never reach further than this, in blocks. */
 	private static final int MAX_FAR_BLOCKS = 16384;
 	/** The distant mesh's cells grow so its radius stays within this many cells. */
@@ -90,6 +95,9 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** Layers sorted farthest first, so translucent levels blend in the right order. */
 	private final Layer[] drawOrder = this.layers.clone();
 	private boolean failed;
+	/** Eased sky-light multiplier under the clouds, 1 in the open. */
+	private volatile float skyShade = 1.0F;
+	private long lastShadeNanos = System.nanoTime();
 	private String lastPrepareInfo = "never";
 	private long lastPrepareNanos = System.nanoTime();
 
@@ -209,10 +217,40 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(6 * quads);
 		}
 
+		this.updateSkyShade(config, light, cameraPos, rain);
+
 		double camY = cameraPos.y;
 		Arrays.sort(this.drawOrder, Comparator.comparingDouble(
 			(Layer layer) -> -Math.abs(camY - (cloudBottom + layer.kind.altitude + 40.0)) - (layer.far ? 0.5 : 0.0)
 		));
+	}
+
+	/**
+	 * Visual only: how much of the sky light reaches the camera through the clouds between it and
+	 * the sun (or moon). The lightmap multiplies its sky factor by this; game light levels are untouched.
+	 */
+	public static float skyLightFactor() {
+		return enabled() ? INSTANCE.skyShade : 1.0F;
+	}
+
+	private void updateSkyShade(NimbusConfig config, LightState light, Vec3 cameraPos, float rain) {
+		float target = 1.0F;
+		if (config.cloudShade) {
+			float through = 1.0F;
+			for (Layer layer : this.layers) {
+				if (!layer.far && layer.mesh != null) {
+					through *= layer.transmittance(cameraPos, light.dirX(), light.dirY(), light.dirZ());
+				}
+			}
+
+			// Rain already darkens the sky in vanilla: do not darken it twice.
+			target = 1.0F - SHADE_DEPTH * (1.0F - 0.6F * rain) * (1.0F - through);
+		}
+
+		long now = System.nanoTime();
+		float step = Math.min(1.0F, (now - this.lastShadeNanos) / 1.0E9F / SHADE_SECONDS);
+		this.lastShadeNanos = now;
+		this.skyShade += (target - this.skyShade) * step;
 	}
 
 	/** @return the shape for this level now, or null when the level is switched off */
@@ -300,6 +338,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		final boolean far;
 		/** Range of the detailed low clouds, in blocks: the distant mesh fades in there. */
 		int nearBlocks;
+		/** Cloud space minus world space at the last prepare, local wind at the camera included. */
+		double spaceOffsetX;
+		double spaceOffsetZ;
+		double base;
 		@Nullable MappableRingBuffer ubo;
 		@Nullable MappableRingBuffer meshBuffer;
 		@Nullable MappableRingBuffer insideBuffer;
@@ -398,6 +440,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				flowX = (float) (sample[2] * sinceBuild);
 				flowZ = (float) (sample[3] * sinceBuild);
 			}
+
+			this.spaceOffsetX = cloudSpaceX - flowX - cameraPos.x;
+			this.spaceOffsetZ = cloudSpaceZ - flowZ - cameraPos.z;
+			this.base = base;
 
 			// The camera is always in the distant mesh's hole: it has no faces around the camera.
 			if (!this.far) this.updateInsideFaces(
@@ -551,6 +597,45 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			this.insideFaces = 0;
 		}
 
+		/**
+		 * How much light gets through this level from the given direction, 0..1: a few rays from
+		 * around the camera march through the voxels (a soft edge, like a penumbra).
+		 */
+		float transmittance(Vec3 camera, float dirX, float dirY, float dirZ) {
+			CloudMesher.Mesh m = this.mesh;
+			if (m == null || dirY < 0.05F) {
+				return 1.0F;
+			}
+
+			CloudShape shape = m.shape();
+			int cw = shape.cellWidth();
+			int ch = shape.cellHeight();
+			int first = Math.max(0, (int) Math.floor((camera.y - this.base) / ch));
+			if (first >= shape.layers()) {
+				return 1.0F;
+			}
+
+			float sum = 0.0F;
+			for (int[] offset : SHADE_SAMPLES) {
+				double sx = camera.x + offset[0] + this.spaceOffsetX;
+				double sz = camera.z + offset[1] + this.spaceOffsetZ;
+				int filled = 0;
+				for (int y = first; y < shape.layers(); y++) {
+					double along = (this.base + (y + 0.5) * ch - camera.y) / dirY;
+					int cx = (int) Math.floor((sx + dirX * along) / cw) - m.centerX();
+					int cz = (int) Math.floor((sz + dirZ * along) / cw) - m.centerZ();
+					if ((m.column(cx, cz) >>> y & 1L) != 0L) {
+						filled++;
+					}
+				}
+
+				// Each voxel crossed lets through about 70% of the light, more for thin layers.
+				sum += (float) Math.pow(0.7, filled * ch / 4.0 * this.kind.opacity);
+			}
+
+			return sum / SHADE_SAMPLES.length;
+		}
+
 		String describe() {
 			CloudMesher.Mesh m = this.mesh;
 			return this.kind.name().toLowerCase(Locale.ROOT) + (this.far ? "_far" : "") + ":" + this.meshFaces + (this.pending != null ? "*" : "")
@@ -671,7 +756,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			levels.append(levels.isEmpty() ? "" : ",").append(layer.describe());
 		}
 
-		return "faces=" + low.meshFaces + " inside=" + low.insideFaces + " inCloud=" + low.cameraInsideCloud
+		return String.format(Locale.ROOT, "shade=%.2f ", this.skyShade) + "faces=" + low.meshFaces + " inside=" + low.insideFaces + " inCloud=" + low.cameraInsideCloud
 			+ String.format(Locale.ROOT, "/%.2f", low.insideAmount) + " pending=" + (low.pending != null) + " failed=" + this.failed
 			+ " levels=" + levels
 			+ (m == null ? " mesh=none" : " center=" + m.centerX() + "," + m.centerZ() + " radius=" + m.radius() + " shape=" + m.shape())

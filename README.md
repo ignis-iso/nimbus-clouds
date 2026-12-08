@@ -28,6 +28,7 @@ Mod de nuvens volumétricas para **Minecraft 26.3** com **Fabric**. Só precisa 
   | Nuvens distantes ligadas | Desligadas |
   |---|---|
   | ![](docs/screenshots/far_clouds.png) | ![](docs/screenshots/far_clouds_off.png) |
+- **Sombra das nuvens na luz:** quando uma nuvem passa na frente do sol (ou da lua), a luz do céu escurece aos poucos, com borda suave. É só visual: o nível de luz do jogo (geração de mobs, plantas) não muda.
 - **Células de tempestade:** torres altas e escuras que andam com o vento. Com chuva há mais cobertura, e com trovoada há mais tempestades.
 - Funciona com os dois modos de transparência do 26.3, o OIT e o clássico, e respeita as opções vanilla "Nuvens" (Desligadas/Rápidas/Detalhadas) e "Distância das nuvens".
 - Se acontecer algum erro no renderizador, o mod volta sozinho para as nuvens vanilla em vez de travar o jogo.
@@ -73,6 +74,7 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Mudança de forma | 1,0× | Velocidade com que as nuvens mudam de forma; 0 congela o formato |
 | Opacidade | 100% | |
 | Células de tempestade / frequência | ligado / 35% | |
+| Nuvens escurecem a luz do sol | ligado | Sombra das nuvens na luz do céu (só visual) |
 | Nuvens desviam do terreno | ligado | Subir sobre morros e se abrir em volta de picos e construções |
 | Nuvens médias (altocúmulos) | 30% | Cobertura da camada média; aumenta com chuva. 0 desliga |
 | Nuvens altas (cirros) | 40% | Cobertura dos cirros; diminui com chuva. 0 desliga |
