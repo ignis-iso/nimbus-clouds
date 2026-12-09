@@ -52,6 +52,7 @@ import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
+import org.joml.Matrix4fStack;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 import org.joml.Vector4f;
@@ -237,10 +238,17 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			return;
 		}
 
+		// The level renderer has already taken the camera's rotation off the model-view stack by now:
+		// without it the clouds would turn with the view, stuck to the screen like the hand.
+		Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
+		modelViewStack.pushMatrix();
+		modelViewStack.mul(state.cameraRenderState.viewRotationMatrix);
 		try (RenderPass renderPass = RenderSystem.getDevice()
 				.createCommandEncoder()
 				.createRenderPass(() -> "Nimbus Clouds over shader pack", target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
 			self.render(renderPass);
+		} finally {
+			modelViewStack.popMatrix();
 		}
 	}
 
