@@ -75,17 +75,28 @@ vec2 flowNode(ivec2 n) {
     return vec2(fetchPair(b)) / 16.0;
 }
 
-vec2 flowAt(vec2 cell) {
-    if (FlowGrid.z < 2) {
-        return vec2(0.0);
-    }
+// The four wind nodes around a column, read once: its corners and its centre all lie between them
+// (the nodes are whole cells apart), so every point of the column blends the same four.
+ivec2 flowSquare;
+vec2 flow00;
+vec2 flow10;
+vec2 flow01;
+vec2 flow11;
 
+void loadFlow(vec2 centre) {
+    vec2 g = (centre - float(FlowGrid.x)) / float(FlowGrid.y);
+    flowSquare = clamp(ivec2(floor(g)), ivec2(0), ivec2(FlowGrid.z - 2));
+    flow00 = flowNode(flowSquare);
+    flow10 = flowNode(flowSquare + ivec2(1, 0));
+    flow01 = flowNode(flowSquare + ivec2(0, 1));
+    flow11 = flowNode(flowSquare + ivec2(1, 1));
+}
+
+// Local wind at a point of the loaded column, in blocks per second (bilinear between the nodes).
+vec2 flowAt(vec2 cell) {
     vec2 g = (cell - float(FlowGrid.x)) / float(FlowGrid.y);
-    ivec2 i = clamp(ivec2(floor(g)), ivec2(0), ivec2(FlowGrid.z - 2));
-    vec2 f = clamp(g - vec2(i), 0.0, 1.0);
-    vec2 a = mix(flowNode(i), flowNode(i + ivec2(1, 0)), f.x);
-    vec2 b = mix(flowNode(i + ivec2(0, 1)), flowNode(i + ivec2(1, 1)), f.x);
-    return mix(a, b, f.y);
+    vec2 f = clamp(g - vec2(flowSquare), 0.0, 1.0);
+    return mix(mix(flow00, flow10, f.x), mix(flow01, flow11, f.x), f.y);
 }
 
 // The sky slopes down with distance like a shallow cone: level around the camera, then a bend
@@ -162,7 +173,11 @@ void main() {
     // Each corner moves with the wind where it is. The wind is continuous, so corners shared by
     // neighbouring voxels move together and no crack opens between them (sampling once per column
     // left sub-pixel gaps that sparkled with sky).
-    pos.xz += inside ? FlowTime.yz : flowAt(vec2(cellX, cellZ) + faceCorner.xz) * FlowTime.x;
+    bool flowing = !inside && FlowGrid.z >= 2;
+    if (flowing) {
+        loadFlow(vec2(cellX, cellZ) + 0.5);
+    }
+    pos.xz += inside ? FlowTime.yz : flowing ? flowAt(vec2(cellX, cellZ) + faceCorner.xz) * FlowTime.x : vec2(0.0);
     // The wind had carried the previous mesh's voxels a little past whole cells: start from there and
     // settle onto the cells over the step, so nothing jumps when this mesh takes over.
     if (!inside && StormGrid.z >= 0) {
@@ -217,7 +232,7 @@ void main() {
     // A touch of per-voxel variation, like the uneven surface of a real cloud.
     // The wind has moved this voxel from another cell over the step: blend from that cell's touch.
     float variation = hash(ivec3(worldCell.x, cellY, worldCell.y) * 7 + ivec3(direction));
-    if (!inside && FlowGrid.z >= 2 && morph < 1.0 && detail > 0.0) {
+    if (flowing && morph < 1.0 && detail > 0.0) {
         ivec2 oldCell = worldCell - ivec2(round(flowAt(vec2(cellX, cellZ) + 0.5) * 10.0 / CellSize.x));
         variation = mix(hash(ivec3(oldCell.x, cellY, oldCell.y) * 7 + ivec3(direction)), variation, morph);
     }
