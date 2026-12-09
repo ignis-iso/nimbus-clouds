@@ -67,6 +67,7 @@ public final class NimbusConfigScreen extends Screen {
 		this.add(toggle("cloudShade", c.cloudShade, v -> c.cloudShade = v));
 		this.add(toggle("cloudShadows", c.cloudShadows, v -> c.cloudShadows = v));
 		this.add(toggle("localWeather", c.localWeather, v -> c.localWeather = v));
+		this.add(toggle("rainLevels", c.rainLevels, v -> c.rainLevels = v));
 		this.add(toggle("shaderPackClouds", c.shaderPackClouds, v -> c.shaderPackClouds = v));
 		// Volumetric fog.
 		this.add(toggle("volumetricFog", c.volumetricFog, v -> c.volumetricFog = v));

@@ -33,6 +33,7 @@
 	"nimbusclouds.config.cloudShade": "Clouds dim the sunlight",
 	"nimbusclouds.config.cloudShadows": "Cloud shadows on the ground",
 	"nimbusclouds.config.localWeather": "Rain under rain clouds",
+	"nimbusclouds.config.rainLevels": "Rain of varying strength",
 	"nimbusclouds.config.shaderPackClouds": "Nimbus clouds with shader packs",
 	"nimbusclouds.config.shaderPackOverlay": "Shader pack in use: Nimbus draws its clouds over the pack (turn off the pack's own clouds)",
 	"nimbusclouds.config.giantStorms": "Giant cumulonimbus",

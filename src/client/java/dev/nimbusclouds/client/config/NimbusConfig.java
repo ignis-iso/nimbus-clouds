@@ -77,6 +77,11 @@ public final class NimbusConfig {
 	 */
 	public boolean localWeather = true;
 	/**
+	 * Rain (and snow) of varying strength: a drizzle under thin showers, a downpour under storms and in
+	 * thunderstorms, with fewer or more drops and splashes. Off: every rain is the same, as in vanilla.
+	 */
+	public boolean rainLevels = true;
+	/**
 	 * With an Iris shader pack: draw Nimbus clouds over the pack's picture (true), or step aside and
 	 * leave the clouds to the pack (false).
 	 */
@@ -106,8 +111,9 @@ public final class NimbusConfig {
 
 	// ---- Volumetric fog ----
 	/**
-	 * Ground fog that pools in valleys, lowlands and over water: thick at dawn, gone by midday, more
-	 * over humid biomes (swamps, rivers, jungles), none over deserts. Off with an Iris shader pack.
+	 * Ground fog that pools in valleys, lowlands and over water: after clear, calm nights (thickest at
+	 * dawn), in and after rain, under grey skies and on the odd foggy day; more over humid biomes
+	 * (swamps, rivers, jungles), none over deserts. Off with an Iris shader pack.
 	 */
 	public boolean volumetricFog = true;
 	/** How dense the fog is, 0..2 (1 is the default look). */

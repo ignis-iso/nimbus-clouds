@@ -330,7 +330,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		int farBlocks = config.farDistance <= 0 ? 0 : Math.min(MAX_FAR_BLOCKS, distant > 0 ? distant : config.farDistance);
 
 		boolean farActive = farBlocks >= radiusBlocks * 1.25;
-		AridityMap.INSTANCE.request(config.dryBiomes > 0.0 ? Math.max(radiusBlocks, farBlocks) : 0);
+		// The land is looked up for dry biomes, and for where the rain seen from afar falls as snow.
+		AridityMap.INSTANCE.request(config.dryBiomes > 0.0 || config.distantRain ? Math.max(radiusBlocks, farBlocks) : 0);
 		// The low clouds' reach decides how round the sky is: their far edge sinks into the horizon.
 		double horizon = 0.7 * (farActive ? farBlocks : radiusBlocks);
 		double sink = Math.max(0.0, cloudBottom - level.getSeaLevel()) + HORIZON_SINK;
@@ -465,6 +466,18 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 		double top = (64 - Long.numberOfLeadingZeros(column)) * m.shape().cellHeight();
 		return top > m.shape().thickness() * 1.5 ? 0.4F : 0.0F;
+	}
+
+	/** Whether a low cloud hangs over this world column. False when Nimbus is off or has no clouds there yet. */
+	public static boolean cloudAt(double worldX, double worldZ) {
+		if (!enabled()) {
+			return false;
+		}
+
+		Layer low = INSTANCE.layers[CloudKind.CUMULUS.ordinal()];
+		CloudMesher.Mesh m = low.mesh;
+		int[] cell = low.cellAt(worldX, worldZ);
+		return m != null && cell != null && m.column(cell[0], cell[1]) != 0L;
 	}
 
 	/** World height of the base of the low clouds, or NaN when Nimbus draws none. */
@@ -902,13 +915,14 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 					: null;
 				CloudMesher.Mesh fadeFrom = this.fadeBase(current, shape);
 				boolean withRain = config.distantRain && (this.kind == CloudKind.CUMULUS || this.kind == CloudKind.CUMULONIMBUS);
+				Aridity land = withRain && !dryLand.isEmpty() ? new Aridity(dryLand, windOffsetX, windOffsetZ, 0.0) : null;
 				this.pending = CompletableFuture.supplyAsync(() -> {
 					long start = System.nanoTime();
 					TerrainContext terrain = terrainGrid.isEmpty()
 						? null
 						: TerrainContext.create(terrainGrid, windOffsetX, windOffsetZ, base, shape.thickness(), windX, windZ);
 					CloudMesher.Mesh built = CloudMesher.build(shape, camCellX, camCellZ, radius, innerRadius, terrain, aridity, fadeFrom);
-					RainShafts.Faces rain = withRain ? RainShafts.build(built, this.kind == CloudKind.CUMULONIMBUS) : RainShafts.Faces.EMPTY;
+					RainShafts.Faces rain = withRain ? RainShafts.build(built, this.kind == CloudKind.CUMULONIMBUS, land) : RainShafts.Faces.EMPTY;
 					this.lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
 					return new Built(built, rain);
 				}, NimbusCloudRenderer.this.worker);
