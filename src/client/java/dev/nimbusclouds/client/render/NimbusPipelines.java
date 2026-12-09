@@ -12,6 +12,7 @@ import com.mojang.renderpearl.api.pipeline.UniformType;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.oit.OitPipelineSet;
+import java.util.Optional;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -103,6 +104,40 @@ public final class NimbusPipelines {
 	public static final OitPipelineSet OIT_CLOUDS = RenderPipelines.register(
 		OitPipelineSet.builder("nimbusclouds_volumetric_clouds", RenderPipeline.builder(OIT_SNIPPET))
 			.withDepthBoundsModifier(depthBounds -> depthBounds.withDepthStencilState(DepthStencilState.DEFAULT))
+			.build()
+	);
+
+	// ---- Volumetric fog (see VolumetricFog) ----
+
+	private static final Identifier FOG_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/volumetric_fog");
+
+	/**
+	 * The fog's settings, the scene's depth (read, not attached), the map of the voxel columns, the box
+	 * of openings near the camera and the noise that breaks the fog into banks.
+	 */
+	private static final BindGroupLayout FOG_INFO = BindGroupLayout.builder()
+		.withUniform("FogInfo", UniformType.UNIFORM_BUFFER)
+		.withUniform("DepthSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+		.withUniform("FogColumns", UniformType.COMBINED_IMAGE_SAMPLER)
+		.withUniform("FogOpenings", UniformType.COMBINED_IMAGE_SAMPLER)
+		.withUniform("FogNoise", UniformType.COMBINED_IMAGE_SAMPLER)
+		.build();
+
+	/**
+	 * One triangle over the screen, blended over the colour only (no depth attachment, the depth is
+	 * sampled). The shader adds up the light of every voxel along the ray, already multiplied by how
+	 * much of it shows, so the blend is premultiplied.
+	 */
+	public static final RenderPipeline VOLUMETRIC_FOG = RenderPipelines.register(
+		RenderPipeline.builder()
+			.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_fog"))
+			.withVertexShader(FOG_SHADER)
+			.withFragmentShader(FOG_SHADER)
+			.withBindGroupLayout(BindGroupLayouts.PROJECTION)
+			.withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+			.withBindGroupLayout(FOG_INFO)
+			.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+			.withColorTargetState(new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR))
 			.build()
 	);
 

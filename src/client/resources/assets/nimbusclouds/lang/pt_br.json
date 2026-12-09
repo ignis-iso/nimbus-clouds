@@ -35,5 +35,7 @@
 	"nimbusclouds.config.shaderPackClouds": "Nuvens do Nimbus com shader pack",
 	"nimbusclouds.config.shaderPackOverlay": "Shader pack em uso: o Nimbus desenha as nuvens por cima do pack (desligue as nuvens do próprio pack)",
 	"nimbusclouds.config.giantStorms": "Cumulonimbos gigantes",
-	"nimbusclouds.config.distantRain": "Chuva visível de longe"
+	"nimbusclouds.config.distantRain": "Chuva visível de longe",
+	"nimbusclouds.config.volumetricFog": "Névoa volumétrica",
+	"nimbusclouds.config.fogIntensity": "Intensidade da névoa"
 }

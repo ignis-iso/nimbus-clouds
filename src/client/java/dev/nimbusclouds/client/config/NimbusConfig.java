@@ -99,6 +99,15 @@ public final class NimbusConfig {
 	/** Opacity multiplier for clouds, 0.2..1. */
 	public double opacity = 1.0;
 
+	// ---- Volumetric fog ----
+	/**
+	 * Ground fog that pools in valleys, lowlands and over water: thick at dawn, gone by midday, more
+	 * over humid biomes (swamps, rivers, jungles), none over deserts. Off with an Iris shader pack.
+	 */
+	public boolean volumetricFog = true;
+	/** How dense the fog is, 0..2 (1 is the default look). */
+	public double fogIntensity = 1.0;
+
 	public static NimbusConfig get() {
 		return instance;
 	}
@@ -181,6 +190,7 @@ public final class NimbusConfig {
 		if (Double.isNaN(this.evolutionSpeed)) this.evolutionSpeed = 1.0;
 		if (Double.isNaN(this.stormFrequency)) this.stormFrequency = 0.35;
 		if (Double.isNaN(this.opacity)) this.opacity = 1.0;
+		this.fogIntensity = Double.isNaN(this.fogIntensity) ? 1.0 : clamp(this.fogIntensity, 0.0, 2.0);
 	}
 
 	private static int clamp(int v, int min, int max) {

@@ -11,7 +11,9 @@ import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
@@ -29,6 +31,9 @@ import org.slf4j.LoggerFactory;
  * </ul>
  * A background thread owns the cells and publishes a smoothed {@link AridityGrid} around the camera
  * now and then; the mesher threads only read that snapshot.
+ *
+ * <p>Each cell also keeps a second value, how humid the land is (see {@link #wet}): the volumetric
+ * fog gathers over swamps, rivers and the sea, and never over a desert.
  */
 public final class AridityMap {
 	public static final AridityMap INSTANCE = new AridityMap();
@@ -50,7 +55,7 @@ public final class AridityMap {
 	private static final long PUBLISH_NANOS = TimeUnit.MILLISECONDS.toNanos(1000);
 	private static final long PREDICT_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(40);
 
-	private record ChunkSample(int generation, int chunkX, int chunkZ, int value) {
+	private record ChunkSample(int generation, int chunkX, int chunkZ, int value, int wet) {
 	}
 
 	@FunctionalInterface
@@ -68,6 +73,8 @@ public final class AridityMap {
 	private volatile double centerX;
 	private volatile double centerZ;
 	private volatile int radiusBlocks;
+	/** Same as radiusBlocks, for the fog (it needs the humidity even when dry land does not shape the clouds). */
+	private volatile int fogRadiusBlocks;
 	private volatile AridityGrid grid = AridityGrid.EMPTY;
 	private @Nullable ClientLevel level;
 	private @Nullable Thread thread;
@@ -78,6 +85,48 @@ public final class AridityMap {
 	/** How dry each biome is: 1 where rain never falls, 0 elsewhere. */
 	private static int dry(Holder<Biome> biome) {
 		return biome.value().hasPrecipitation() ? 0 : 1;
+	}
+
+	/**
+	 * How humid each biome is, 0..1, for the fog. Biomes where rain never falls are 0, so a desert never
+	 * gets fog; swamps and mangroves are the foggiest, then rivers, jungles, dense forests and the sea;
+	 * plains and other open land get a little.
+	 */
+	static float wet(Holder<Biome> biome) {
+		if (!biome.value().hasPrecipitation()) {
+			return 0.0F;
+		}
+
+		if (biome.is(Biomes.SWAMP) || biome.is(Biomes.MANGROVE_SWAMP)) {
+			return 1.0F;
+		}
+
+		if (biome.is(BiomeTags.IS_RIVER)) {
+			return 0.9F;
+		}
+
+		if (biome.is(BiomeTags.IS_JUNGLE)) {
+			return 0.8F;
+		}
+
+		if (biome.is(Biomes.DARK_FOREST) || biome.is(Biomes.PALE_GARDEN)) {
+			return 0.75F;
+		}
+
+		if (biome.is(BiomeTags.IS_OCEAN)) {
+			return 0.7F;
+		}
+
+		if (biome.is(BiomeTags.IS_FOREST) || biome.is(BiomeTags.IS_TAIGA)) {
+			return 0.55F;
+		}
+
+		if (biome.is(BiomeTags.IS_BEACH)) {
+			return 0.5F;
+		}
+
+		// Plains, meadows, snowy land, mountains: a thin morning haze at most (the relief keeps peaks above it).
+		return 0.3F;
 	}
 
 	/** The biome of a loaded chunk at a block (the API differs between Minecraft versions). */
@@ -95,19 +144,29 @@ public final class AridityMap {
 		this.radiusBlocks = radiusBlocks;
 	}
 
+	/** How far out the fog needs the humidity, in blocks; 0 when the fog is off. Call every frame. */
+	public void requestFog(int radiusBlocks) {
+		this.fogRadiusBlocks = radiusBlocks;
+	}
+
 	public void onChunkLoad(ClientLevel level, LevelChunk chunk) {
 		this.checkLevel(Minecraft.getInstance(), level);
 		int minX = chunk.getPos().getMinBlockX();
 		int minZ = chunk.getPos().getMinBlockZ();
 		int dry = 0;
+		float wet = 0.0F;
 		for (int q = 0; q < 16; q++) {
 			int x = (q & 3) * 4 + 2;
 			int z = (q >> 2) * 4 + 2;
 			int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-			dry += dry(chunkBiome(chunk, minX + x, y, minZ + z));
+			Holder<Biome> biome = chunkBiome(chunk, minX + x, y, minZ + z);
+			dry += dry(biome);
+			wet += wet(biome);
 		}
 
-		this.samples.add(new ChunkSample(this.generation, chunk.getPos().x(), chunk.getPos().z(), Math.round(dry * SEEN_MAX / 16.0F)));
+		this.samples.add(new ChunkSample(
+			this.generation, chunk.getPos().x(), chunk.getPos().z(), Math.round(dry * SEEN_MAX / 16.0F), Math.round(wet * SEEN_MAX / 16.0F)
+		));
 	}
 
 	public void onEndTick(Minecraft minecraft) {
@@ -156,6 +215,10 @@ public final class AridityMap {
 	private final Long2LongOpenHashMap seen = new Long2LongOpenHashMap();
 	/** Per cell: dryness predicted by the generator, 0..100. */
 	private final Long2ByteOpenHashMap predicted = new Long2ByteOpenHashMap();
+	/** Per cell: the humidity of each chunk, laid out as in {@link #seen}. */
+	private final Long2LongOpenHashMap seenWet = new Long2LongOpenHashMap();
+	/** Per cell: humidity predicted by the generator, 0..100. */
+	private final Long2ByteOpenHashMap predictedWet = new Long2ByteOpenHashMap();
 	private int ownGeneration = -1;
 	private @Nullable BiomeLookup lookup;
 	private int scanCenterX;
@@ -174,6 +237,8 @@ public final class AridityMap {
 	private void run() {
 		this.seen.defaultReturnValue(-1L);
 		this.predicted.defaultReturnValue((byte) -1);
+		this.seenWet.defaultReturnValue(-1L);
+		this.predictedWet.defaultReturnValue((byte) -1);
 		while (true) {
 			try {
 				if (!this.step()) {
@@ -194,6 +259,8 @@ public final class AridityMap {
 			this.ownGeneration = generation;
 			this.seen.clear();
 			this.predicted.clear();
+			this.seenWet.clear();
+			this.predictedWet.clear();
 			this.lookup = null;
 			this.scanRing = 0;
 			this.publishedRadius = -1;
@@ -219,12 +286,19 @@ public final class AridityMap {
 					this.seen.put(key, now);
 					this.dirty = true;
 				}
+
+				long oldWet = this.seenWet.get(key);
+				long nowWet = oldWet & ~(15L << shift) | (long) sample.wet() << shift;
+				if (nowWet != oldWet) {
+					this.seenWet.put(key, nowWet);
+					this.dirty = true;
+				}
 			}
 
 			worked = true;
 		}
 
-		int radius = this.radiusBlocks;
+		int radius = Math.max(this.radiusBlocks, this.fogRadiusBlocks);
 		if (radius <= 0) {
 			return worked;
 		}
@@ -273,8 +347,9 @@ public final class AridityMap {
 					if (!this.predicted.containsKey(key)) {
 						int x = cx * CELL + CELL / 2;
 						int z = cz * CELL + CELL / 2;
-						int value = dry(this.lookup.at(QuartPos.fromBlock(x), quartY, QuartPos.fromBlock(z))) * 100;
-						this.predicted.put(key, (byte) value);
+						Holder<Biome> biome = this.lookup.at(QuartPos.fromBlock(x), quartY, QuartPos.fromBlock(z));
+						this.predicted.put(key, (byte) (dry(biome) * 100));
+						this.predictedWet.put(key, (byte) Math.round(wet(biome) * 100.0F));
 						this.dirty = true;
 					}
 				}
@@ -286,7 +361,12 @@ public final class AridityMap {
 
 	/** How dry a cell is, 0..1, or NaN when nothing is known about it. */
 	private float cellValue(long key) {
-		long s = this.seen.get(key);
+		return cellValue(this.seen, this.predicted, key);
+	}
+
+	/** How dry (or humid, with the humidity maps) a cell is, 0..1, or NaN when nothing is known about it. */
+	private static float cellValue(Long2LongOpenHashMap seenMap, Long2ByteOpenHashMap predictedMap, long key) {
+		long s = seenMap.get(key);
 		if (s != -1L) {
 			int sum = 0;
 			int known = 0;
@@ -303,7 +383,7 @@ public final class AridityMap {
 			}
 		}
 
-		byte p = this.predicted.get(key);
+		byte p = predictedMap.get(key);
 		return p < 0 ? Float.NaN : p / 100.0F;
 	}
 
@@ -312,13 +392,17 @@ public final class AridityMap {
 		int originX = centerX - cells;
 		int originZ = centerZ - cells;
 		float[] value = new float[side * side];
+		float[] wet = new float[side * side];
 		float[] weight = new float[side * side];
 		boolean any = false;
 		for (int j = 0; j < side; j++) {
 			for (int i = 0; i < side; i++) {
-				float v = this.cellValue(key(originX + i, originZ + j));
+				long key = key(originX + i, originZ + j);
+				float v = this.cellValue(key);
 				if (!Float.isNaN(v)) {
+					float w = cellValue(this.seenWet, this.predictedWet, key);
 					value[i + j * side] = v;
+					wet[i + j * side] = Float.isNaN(w) ? 0.0F : w;
 					weight[i + j * side] = 1.0F;
 					any = true;
 				}
@@ -332,15 +416,18 @@ public final class AridityMap {
 			for (int pass = 0; pass < 2; pass++) {
 				blur(value, tmp, side, true);
 				blur(tmp, value, side, false);
+				blur(wet, tmp, side, true);
+				blur(tmp, wet, side, false);
 				blur(weight, tmp, side, true);
 				blur(tmp, weight, side, false);
 			}
 
 			for (int k = 0; k < value.length; k++) {
 				value[k] = weight[k] > 1.0E-4F ? Math.min(1.0F, value[k] / weight[k]) : 0.0F;
+				wet[k] = weight[k] > 1.0E-4F ? Math.min(1.0F, wet[k] / weight[k]) : 0.0F;
 			}
 
-			this.grid = new AridityGrid(originX, originZ, side, value);
+			this.grid = new AridityGrid(originX, originZ, side, value, wet);
 		}
 
 		this.publishedCenterX = centerX;
@@ -387,6 +474,15 @@ public final class AridityMap {
 		if (this.predicted.size() > MAX_CELLS) {
 			this.predicted.keySet().removeIf((long key) -> far(key, centerX, centerZ, keep));
 			this.scanRing = 0;
+		}
+
+		// The humidity maps hold the same cells as the dryness ones.
+		if (this.seenWet.size() > this.seen.size()) {
+			this.seenWet.keySet().removeIf((long key) -> !this.seen.containsKey(key));
+		}
+
+		if (this.predictedWet.size() > this.predicted.size()) {
+			this.predictedWet.keySet().removeIf((long key) -> !this.predicted.containsKey(key));
 		}
 	}
 

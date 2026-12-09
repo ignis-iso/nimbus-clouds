@@ -4,21 +4,25 @@ package dev.nimbusclouds.client.climate;
  * Immutable snapshot of how dry the land is around the camera, in world coordinates: one value per
  * {@link AridityMap#CELL}-block cell, 0 (rain falls) to 1 (desert, savanna, badlands), already smoothed
  * so clouds thin out gradually towards a dry region instead of stopping on a line. Read by the mesher threads.
+ * It also carries how humid the land is, smoothed the same way, for the volumetric fog.
  */
 public final class AridityGrid {
-	public static final AridityGrid EMPTY = new AridityGrid(0, 0, 0, new float[0]);
+	public static final AridityGrid EMPTY = new AridityGrid(0, 0, 0, new float[0], new float[0]);
 
 	/** World X of the first cell's corner, in cells. */
 	private final int originX;
 	private final int originZ;
 	private final int side;
 	private final float[] values;
+	/** How humid the land is per cell, 0..1 (see AridityMap's wet), smoothed like the dryness. */
+	private final float[] wet;
 
-	AridityGrid(int originX, int originZ, int side, float[] values) {
+	AridityGrid(int originX, int originZ, int side, float[] values, float[] wet) {
 		this.originX = originX;
 		this.originZ = originZ;
 		this.side = side;
 		this.values = values;
+		this.wet = wet;
 	}
 
 	public boolean isEmpty() {
@@ -27,6 +31,15 @@ public final class AridityGrid {
 
 	/** How dry the land is under this world position, 0..1; 0 where nothing is known. */
 	public double at(double worldX, double worldZ) {
+		return this.sample(this.values, worldX, worldZ);
+	}
+
+	/** How humid the land is under this world position, 0..1; 0 where nothing is known. */
+	public double humidityAt(double worldX, double worldZ) {
+		return this.sample(this.wet, worldX, worldZ);
+	}
+
+	private double sample(float[] values, double worldX, double worldZ) {
 		if (this.side < 2) {
 			return 0.0;
 		}
@@ -42,8 +55,8 @@ public final class AridityGrid {
 		double fx = gx - i;
 		double fz = gz - j;
 		int k = i + j * this.side;
-		double a = this.values[k] + (this.values[k + 1] - this.values[k]) * fx;
-		double b = this.values[k + this.side] + (this.values[k + this.side + 1] - this.values[k + this.side]) * fx;
+		double a = values[k] + (values[k + 1] - values[k]) * fx;
+		double b = values[k + this.side] + (values[k + this.side + 1] - values[k + this.side]) * fx;
 		return a + (b - a) * fz;
 	}
 
@@ -56,6 +69,13 @@ public final class AridityGrid {
 			}
 		}
 
-		return "aridity cells=" + this.values.length + " dry=" + dry;
+		int wet = 0;
+		for (float v : this.wet) {
+			if (v > 0.5F) {
+				wet++;
+			}
+		}
+
+		return "aridity cells=" + this.values.length + " dry=" + dry + " wet=" + wet;
 	}
 }

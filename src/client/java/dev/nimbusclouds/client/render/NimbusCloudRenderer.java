@@ -1318,12 +1318,12 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	 * @param tint     hue of the sky, used for the shaded parts of the clouds
 	 * @param sunset   sunrise/sunset colour (rgb) and amount (w)
 	 */
-	private record LightState(
+	record LightState(
 		float dirX, float dirY, float dirZ, float meshX, float meshY, float meshZ, float strength, Vector3f tint, Vector4f sunset
 	) {
 	}
 
-	private static LightState computeLight(Minecraft minecraft, NimbusConfig config, float partialTicks, float rain) {
+	static LightState computeLight(Minecraft minecraft, NimbusConfig config, float partialTicks, float rain) {
 		if (!config.sunLighting) {
 			return new LightState(0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, new Vector3f(1.0F), new Vector4f(1.0F, 1.0F, 1.0F, 0.0F));
 		}
@@ -1561,5 +1561,6 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		this.terrainCut.close();
 		this.gpuTimer.close();
 		SkyHorizon.close();
+		VolumetricFog.INSTANCE.close();
 	}
 }
