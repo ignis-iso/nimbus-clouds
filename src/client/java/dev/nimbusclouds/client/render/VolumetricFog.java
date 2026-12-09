@@ -50,8 +50,10 @@ import org.slf4j.Logger;
  *   <li>where fog <b>can be</b>: never inside terrain or buildings. Near the camera
  *   {@link FogOpenings} lets it creep a little way into caves, doorways and cracks; further out it
  *   lies only above the highest block of each column;</li>
- *   <li>the <b>time of day</b> ({@link #timeOfDay}): thickest before and at dawn, burning off through
- *   the morning, almost gone by noon, back thinner in the evening and at night. Rain thickens it;</li>
+ *   <li>the <b>weather</b> ({@link #weather}), at any hour: radiation fog after clear, calm nights
+ *   (thickest at dawn, burnt off by the sun through the morning, unless clouds hide it), mist while it
+ *   rains and for a few game hours after, haze that lingers under a grey sky, and now and then a
+ *   foggy day, when the fog stays all day. Strong wind thins it;</li>
  *   <li>the <b>humidity</b> of the biomes ({@link AridityMap}): swamps the most, deserts none.</li>
  * </ul>
  * Slow noise drifting with the wind breaks the layer into banks. The light is the game's fog colour
@@ -78,7 +80,7 @@ public final class VolumetricFog implements AutoCloseable {
 	/** The noise texture: texels per side, each {@link #NOISE_TEXEL} blocks wide; it repeats every 2048 blocks. */
 	private static final int NOISE_SIDE = 256;
 	private static final int NOISE_TEXEL = 8;
-	/** Fog strength through the day, every two hours from midnight (the last is midnight again). */
+	/** Radiation fog through the day, every two hours from midnight (the last is midnight again). */
 	private static final float[] DAY_CURVE = {0.62F, 0.78F, 0.92F, 1.0F, 0.6F, 0.2F, 0.06F, 0.04F, 0.05F, 0.15F, 0.3F, 0.46F, 0.62F};
 	/** Changes in how much fog there is (weather, leaving the water) ease in over about this long. */
 	private static final float EASE_SECONDS = 1.5F;
@@ -203,8 +205,9 @@ public final class VolumetricFog implements AutoCloseable {
 		var probe = minecraft.gameRenderer.mainCamera().attributeProbe();
 		float sunAngle = probe.getValue(EnvironmentAttributes.SUN_ANGLE, partialTicks);
 		float time = timeOfDay(sunAngle);
-		// Rain feeds the fog, at any hour; thunderstorms a little more.
-		float weather = Math.min(1.0F, time + rain * 0.45F * (1.0F - time) + thunder * 0.1F);
+		float weather = weather(
+			sunAngle, level.getDefaultClockTime(), rain, thunder, LocalWeather.wetness(), LocalWeather.cloudCover(), config.windSpeed
+		);
 		// Under water, in lava or powder snow, or blinded, the fog outside would make no sense.
 		boolean open = camera.fogType != FogType.WATER && camera.fogType != FogType.LAVA && camera.fogType != FogType.POWDER_SNOW
 			&& !camera.entityRenderState.doesMobEffectBlockSky;
@@ -216,7 +219,10 @@ public final class VolumetricFog implements AutoCloseable {
 
 		float density = DENSITY * (float) config.fogIntensity * this.amount;
 		if (map == null || map.cellWidth() != config.cellWidth || map.wettest() <= 0.0F || density * map.wettest() < 2.0E-4F) {
-			this.lastInfo = String.format(Locale.ROOT, "skipped time=%.2f amount=%.2f %s", time, this.amount, map == null ? "fogmap=none" : map.describe());
+			this.lastInfo = String.format(
+				Locale.ROOT, "skipped time=%.2f weather=%.2f amount=%.2f %s %s", time, weather, this.amount, LocalWeather.debugState(),
+				map == null ? "fogmap=none" : map.describe()
+			);
 			return;
 		}
 
@@ -245,13 +251,64 @@ public final class VolumetricFog implements AutoCloseable {
 
 		this.drawnThisFrame = true;
 		this.lastInfo = String.format(
-			Locale.ROOT, "drawn time=%.2f amount=%.2f density=%.4f thick=%.0f %s %s/%dms", time, this.amount, density, thickness, map.describe(),
+			Locale.ROOT, "drawn time=%.2f weather=%.2f amount=%.2f density=%.4f thick=%.0f %s %s %s/%dms", time, weather, this.amount, density, thickness,
+			LocalWeather.debugState(), map.describe(),
 			near == null ? "openings=none" : near.describe(), FogOpenings.INSTANCE.lastBuildMillis()
 		);
 	}
 
 	/**
-	 * How much fog the hour brings, 0..1, from the sun's angle (0 at noon, 90 at sunset, 270 at
+	 * How much fog the weather brings, 0..1, at any hour. The parts add up like layers of haze (each
+	 * covers part of what the others leave):
+	 * <ul>
+	 *   <li><b>radiation fog</b>: the ground cools under a clear night sky and the air above it fogs
+	 *   up, most at dawn; the morning sun burns it off. Clouds keep the ground warmer (less of it), wind
+	 *   stirs it away, and some mornings are foggier than others;</li>
+	 *   <li><b>mist</b>: damp air, while it rains and for a few game hours after, at any hour; a sunny
+	 *   sky dries it out faster;</li>
+	 *   <li><b>grey sky</b>: under a full cover the sun never burns the fog off;</li>
+	 *   <li><b>foggy days</b>: about one day in four the fog lingers all day long.</li>
+	 * </ul>
+	 * Everything follows the world's clock and weather, so every player sees the same foggy days.
+	 */
+	static float weather(float sunAngle, long clock, float rain, float thunder, float wetness, float cover, double windSpeed) {
+		float clear = 1.0F - Math.clamp(cover, 0.0F, 1.0F);
+		float sunUp = (float) Math.clamp(Math.cos(Math.toRadians(sunAngle)) * 2.5, 0.0, 1.0);
+		float calm = 1.0F - 0.6F * smoothstep(1.5F, 4.0F, (float) windSpeed);
+		// Days run from noon to noon, so a night and its morning share the same weather.
+		double days = (clock - 6000L) / 24000.0;
+		long day = (long) Math.floor(days);
+		float f = (float) (days - day);
+		f = f * f * (3.0F - 2.0F * f);
+		float foggyDay = lerp(f, smoothstep(0.62F, 0.92F, dayHash(day, 1)), smoothstep(0.62F, 0.92F, dayHash(day + 1, 1)));
+		float morning = lerp(f, 0.75F + 0.5F * dayHash(day, 2), 0.75F + 0.5F * dayHash(day + 1, 2));
+
+		float radiation = timeOfDay(sunAngle) * (0.6F + 0.4F * clear) * calm * Math.min(1.25F, morning + 0.4F * foggyDay);
+		float damp = Math.max(wetness, rain) * (0.6F - 0.3F * sunUp * clear);
+		float grey = (1.0F - clear) * (1.0F - clear) * (0.15F + 0.25F * foggyDay);
+		float lingering = foggyDay * (0.3F + 0.2F * (1.0F - clear) + 0.15F * (1.0F - sunUp)) * calm;
+		float none = (1.0F - Math.min(1.0F, radiation)) * (1.0F - damp) * (1.0F - grey) * (1.0F - lingering);
+		return Math.min(1.0F, 1.0F - none + thunder * 0.05F);
+	}
+
+	private static float dayHash(long day, int salt) {
+		long h = day * 0x9E3779B97F4A7C15L + salt * 0xC2B2AE3D27D4EB4FL;
+		h = (h ^ (h >>> 31)) * 0xBF58476D1CE4E5B9L;
+		h ^= h >>> 29;
+		return (h >>> 40) / (float) (1L << 24);
+	}
+
+	private static float lerp(float t, float a, float b) {
+		return a + (b - a) * t;
+	}
+
+	private static float smoothstep(float edge0, float edge1, float x) {
+		float t = Math.clamp((x - edge0) / (edge1 - edge0), 0.0F, 1.0F);
+		return t * t * (3.0F - 2.0F * t);
+	}
+
+	/**
+	 * How much radiation fog the hour brings, 0..1, from the sun's angle (0 at noon, 90 at sunset, 270 at
 	 * sunrise): thickest just before and at sunrise, burning off through the morning.
 	 */
 	static float timeOfDay(float sunAngleDegrees) {

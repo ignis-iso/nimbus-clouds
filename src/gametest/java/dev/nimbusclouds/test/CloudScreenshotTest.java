@@ -27,6 +27,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			return;
 		}
 
+		// NIMBUS_FOCUS=precip: rain strengths, snow in cold biomes, the rain seen from afar, and fog at other hours.
+		if ("precip".equals(System.getenv("NIMBUS_FOCUS"))) {
+			precipShots(context);
+			return;
+		}
+
 		// NIMBUS_FOCUS=readme: views of a normal world for the README, from a few places to pick from.
 		if ("readme".equals(System.getenv("NIMBUS_FOCUS"))) {
 			readmeShots(context);
@@ -315,6 +321,150 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				readmeShot(context, world, "time 12000", "tp @a " + at + " 90 -4", "r" + p + "_sunset_ground");
 			}
 		}
+	}
+
+	private static void precipShots(ClientGameTestContext context) {
+		try (TestSingleplayerContext world = context.worldBuilder()
+			.setUseConsistentSettings(false)
+			.adjustSettings(s -> {
+				s.setWorldType(s.getNormalPresetList().getFirst());
+				s.setSeed("nimbus-precip");
+				s.setAllowCommands(true);
+			})
+			.create()) {
+			world.getConnection().waitForChunksRender();
+			world.getServer().runCommand("gamerule advance_time false");
+			world.getServer().runCommand("gamerule send_command_feedback false");
+			world.getServer().runCommand("gamemode spectator @a");
+			world.getServer().runCommand("weather clear");
+			context.runOnClient(mc -> mc.options.renderDistance().set(12));
+			setProfiling(context, true);
+			int[] plains = findBiome(world, "plains");
+			int[] river = findBiome(world, "river");
+			int[] snowy = findBiome(world, "snowy_plains");
+
+			// Fog in clear weather, before any rain: at noon (little), at midnight and at dawn.
+			if (river != null) {
+				String tp = groundTp(context, world, river[0] - 96, river[1], 6, " -90 4");
+				fogShot(context, world, "time set 6000", tp, "p1_fog_noon_dry");
+				fogShot(context, world, "time set 18000", tp, "p1_fog_midnight");
+				fogShot(context, world, "time set 23500", tp, "p1_fog_dawn");
+			}
+
+			// Rain strengths: steady rain, a thunderstorm, and the same rain without rain levels.
+			if (plains != null) {
+				String tp = groundTp(context, world, plains[0], plains[1], 2, " -60 6");
+				world.getServer().runCommand("weather rain");
+				context.waitTicks(300);
+				precipShot(context, world, "time set 6000", tp, "p2_rain");
+				setFlag(context, "rainLevels", false);
+				precipShot(context, world, "time set 6000", tp, "p2_rain_off");
+				setFlag(context, "rainLevels", true);
+				world.getServer().runCommand("weather thunder");
+				context.waitTicks(300);
+				precipShot(context, world, "time set 6000", tp, "p3_thunder");
+			}
+
+			// Snow in a cold biome: steady, then a blizzard; from afar, snow curtains under the showers.
+			if (snowy != null) {
+				String tp = groundTp(context, world, snowy[0], snowy[1], 2, " -60 6");
+				world.getServer().runCommand("weather rain");
+				context.waitTicks(200);
+				precipShot(context, world, "time set 6000", tp, "p4_snow");
+				world.getServer().runCommand("weather thunder");
+				context.waitTicks(200);
+				precipShot(context, world, "time set 6000", tp, "p4_blizzard");
+			}
+
+			// After the rain, the air stays damp: mist at noon, under a clearing sky.
+			world.getServer().runCommand("weather clear");
+			if (river != null) {
+				String tp = groundTp(context, world, river[0] - 96, river[1], 6, " -90 4");
+				fogShot(context, world, "time set 6000", tp, "p5_fog_noon_after_rain");
+			}
+
+			// The rain and snow seen from afar, under showers and storm cells.
+			setConfig(context, "stormFrequency", 1.0);
+			setConfig(context, "coverage", 0.4);
+			context.waitTicks(200);
+			if (plains != null) {
+				precipShot(context, world, "time set 6000", groundTp(context, world, plains[0], plains[1], 30, " -60 -4"), "p6_curtains");
+				precipShot(context, world, "time set 6000", groundTp(context, world, plains[0], plains[1], 30, " 30 -4"), "p6_curtains_b");
+			}
+
+			if (snowy != null) {
+				precipShot(context, world, "time set 6000", groundTp(context, world, snowy[0], snowy[1], 30, " -60 -4"), "p7_snow_curtains");
+				precipShot(context, world, "time set 6000", groundTp(context, world, snowy[0], snowy[1], 30, " 30 -4"), "p7_snow_curtains_b");
+			}
+
+			// A storm seen from outside, a few hundred blocks away, and from under it near its edge.
+			String[][] places = {{"p8_rain", "plains"}, {"p9_snow", "snowy"}};
+			for (String[] place : places) {
+				int[] centre = place[1].equals("plains") ? plains : snowy;
+				if (centre == null) {
+					continue;
+				}
+
+				world.getServer().runCommand("tp @a " + centre[0] + " 200 " + centre[1]);
+				context.waitTicks(200);
+				int[] storm = findRainNear(context, centre[0], centre[1]);
+				if (storm == null) {
+					System.out.println("[nimbus-test] no storm near " + place[1]);
+					continue;
+				}
+
+				System.out.println("[nimbus-test] storm near " + place[1] + " at " + storm[0] + "," + storm[1]);
+				precipShot(context, world, "time set 6000", groundTp(context, world, storm[0] - 420, storm[1], 20, " -90 -2"), place[0] + "_storm_far");
+				precipShot(context, world, "time set 6000", groundTp(context, world, storm[0] - 40, storm[1], 3, " -90 -12"), place[0] + "_under_edge");
+				precipShot(context, world, "time set 6000", groundTp(context, world, storm[0], storm[1], 3, " 0 -35"), place[0] + "_under_up");
+				setFlag(context, "distantRain", false);
+				context.waitTicks(40);
+				precipShot(context, world, "time set 6000", groundTp(context, world, storm[0] - 420, storm[1], 20, " -90 -2"), place[0] + "_storm_far_nocurtains");
+				precipShot(context, world, "time set 6000", groundTp(context, world, storm[0], storm[1], 3, " 0 -35"), place[0] + "_under_up_nocurtains");
+				setFlag(context, "distantRain", true);
+			}
+
+			setConfig(context, "stormFrequency", 0.35);
+			setConfig(context, "coverage", 0.5);
+			setProfiling(context, false);
+		}
+	}
+
+	private static int[] findBiome(TestSingleplayerContext world, String biome) {
+		int[] at = world.getServer().computeOnServer(server -> {
+			var found = server.overworld().findClosestBiome3d(
+				b -> b.unwrapKey().map(k -> k.identifier().getPath().equals(biome)).orElse(false), net.minecraft.core.BlockPos.ZERO, 6400, 32, 64
+			);
+			return found == null ? null : new int[]{found.getFirst().getX(), found.getFirst().getZ()};
+		});
+		System.out.println("[nimbus-test] " + biome + (at == null ? " not found" : " at " + at[0] + "," + at[1]));
+		return at;
+	}
+
+	/** A tp command to this column, {@code above} blocks over its ground (loads the place first). */
+	private static String groundTp(ClientGameTestContext context, TestSingleplayerContext world, int x, int z, int above, String look) {
+		world.getServer().runCommand("tp @a " + x + " 200 " + z);
+		context.waitTicks(80);
+		int ground = world.getServer().computeOnServer(server ->
+			server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z));
+		return "tp @a " + x + " " + (ground + above) + " " + z + look;
+	}
+
+	private static void precipShot(ClientGameTestContext context, TestSingleplayerContext world, String time, String tp, String name) {
+		world.getServer().runCommand(time);
+		world.getServer().runCommand(tp);
+		context.waitTicks(140);
+		context.takeScreenshot(name);
+		context.runOnClient(mc -> {
+			String weather;
+			try {
+				weather = (String) Class.forName("dev.nimbusclouds.client.weather.LocalWeather").getMethod("debugState").invoke(null);
+			} catch (ReflectiveOperationException e) {
+				weather = "unavailable: " + e;
+			}
+
+			System.out.println("[NimbusTest] " + name + " " + weather + " rainLevel=" + mc.level.getRainLevel(1.0F) + " thunder=" + mc.level.getThunderLevel(1.0F));
+		});
 	}
 
 	private static void readmeShot(ClientGameTestContext context, TestSingleplayerContext world, String time, String tp, String name) {
@@ -689,19 +839,24 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 
 	/** A spot near the origin under a storm cell (asks the renderer), or null. */
 	private static int[] findRain(ClientGameTestContext context) {
+		return findRainNear(context, 0, 0);
+	}
+
+	/** A spot within 900 blocks of this one under a storm cell (asks the renderer), or null. */
+	private static int[] findRainNear(ClientGameTestContext context, int cx, int cz) {
 		return context.computeOnClient(mc -> {
 			try {
 				Class<?> c = Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer");
 				java.lang.reflect.Method rain = c.getMethod("cloudRainAt", double.class, double.class);
 				int[] best = null;
 				double bestDistance = Double.MAX_VALUE;
-				for (int z = -900; z <= 900; z += 16) {
-					for (int x = -900; x <= 900; x += 16) {
+				for (int z = cz - 900; z <= cz + 900; z += 16) {
+					for (int x = cx - 900; x <= cx + 900; x += 16) {
 						if ((Float) rain.invoke(null, (double) x, (double) z) >= 0.7F) {
 							// Prefer the middle of a cell: rain all around the four neighbours too.
 							boolean inside = (Float) rain.invoke(null, x + 48.0, (double) z) >= 0.7F && (Float) rain.invoke(null, x - 48.0, (double) z) >= 0.7F
 								&& (Float) rain.invoke(null, (double) x, z + 48.0) >= 0.7F && (Float) rain.invoke(null, (double) x, z - 48.0) >= 0.7F;
-							double distance = Math.hypot(x, z);
+							double distance = Math.hypot(x - cx, z - cz);
 							if (inside && distance < bestDistance) {
 								bestDistance = distance;
 								best = new int[]{x, z};

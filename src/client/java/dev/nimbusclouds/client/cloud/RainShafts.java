@@ -1,5 +1,8 @@
 package dev.nimbusclouds.client.cloud;
 
+import dev.nimbusclouds.client.climate.Aridity;
+import org.jspecify.annotations.Nullable;
+
 /**
  * Curtains of rain hanging under the raining columns of a mesh, for rain seen from afar. Each is a
  * vertical quad from the cloud base down to the ground: the outline of every raining area, plus
@@ -8,9 +11,19 @@ package dev.nimbusclouds.client.cloud;
  *
  * <p>The faces use the cloud face layout (8 bytes), followed by the mesh's flow grid, so they drift
  * with the wind exactly like the clouds above them:
- * 0-1: x (int16), 2-3: z (int16), 4: cloud base layer, 5: direction | rain (1..3) << 3,
- * 6, 7: distance to the edge of the rain at the quad's two ends (lower x or z first), in quarter
- * columns up to 255: the shader blends it along the curtain, so the rain fades in smoothly.
+ * 0-1: x (int16), 2-3: z (int16), 4: cloud base layer | outline angle (low 2 bits) << 6,
+ * 5: direction | rain (1..3) << 3 | outline angle (high 2 bits) << 5,
+ * 6, 7: the curtain at the quad's two ends (lower x or z first): how much rain it stands for (0..63)
+ * << 2 | how much of it is snow (0..3). The rain is the mean of the four columns around that corner,
+ * faded towards the edge of the raining area; the snow follows the cold land, smoothed over biome
+ * edges. The shader blends both along the curtain, so the rain fades in at its edge, lightens or
+ * thickens gradually where a shower meets a storm, and turns to snow gradually over cold land,
+ * instead of in steps at every column.
+ *
+ * <p>The <b>outline angle</b> (16 steps) is the outward direction of the raining area's outline,
+ * smoothed over a few columns: the voxel outline is a staircase of faces turned alternately north/south
+ * and east/west, and the shader fades curtains seen edge-on and lays out its streaks along this smooth
+ * direction instead, so the steps of the staircase do not show as stripes.
  */
 public final class RainShafts {
 	/** Spacing of the slices through a raining area, in blocks. */
@@ -35,8 +48,9 @@ public final class RainShafts {
 
 	/**
 	 * @param giant whether the mesh holds giant cumulonimbus: their towers pour, their anvils do not
+	 * @param land  the land under the clouds (where it is cold, it snows), or null to rain everywhere
 	 */
-	public static Faces build(CloudMesher.Mesh mesh, boolean giant) {
+	public static Faces build(CloudMesher.Mesh mesh, boolean giant, @Nullable Aridity land) {
 		CloudShape shape = mesh.shape();
 		int r = mesh.radius();
 		int size = 2 * r + 3;
@@ -87,6 +101,7 @@ public final class RainShafts {
 
 		int[] edge = edgeDistance(rain, size);
 		int slice = Math.max(1, Math.round((float) SLICE_BLOCKS / shape.cellWidth()));
+		float[] seam = seamFade(r, mesh.innerRadius(), size);
 		CloudMesher.FaceWriter out = new CloudMesher.FaceWriter(64 * 1024);
 		for (int dz = -r; dz <= r; dz++) {
 			for (int dx = -r; dx <= r; dx++) {
@@ -99,30 +114,32 @@ public final class RainShafts {
 				int x = dx + r + 1;
 				int z = dz + r + 1;
 				int base = baseLayer[i];
+				int outline = outlineAngle(edge, size, x, z);
 				// Unknown neighbours count as the same rain: no curtain where the mesh just ends.
 				int north = known(rain[i - size], amount);
 				int south = known(rain[i + size], amount);
 				int west = known(rain[i - 1], amount);
 				int east = known(rain[i + 1], amount);
-				// The outline, where the rain ends or lightens.
-				boolean sliceX = west >= amount && Math.floorMod(mesh.centerX() + dx, slice) == 0;
-				boolean sliceZ = north >= amount && Math.floorMod(mesh.centerZ() + dz, slice) == 0;
-				// The outline, where the rain ends or lightens; and slices fixed in cloud space, so they do
-				// not jump when the mesh is rebuilt elsewhere.
-				if (north < amount || sliceZ) {
-					put(out, dx, dz, base, DIR_NORTH, amount, corner(edge, size, x, z), corner(edge, size, x + 1, z));
+				// The outline, where the rain ends; and slices fixed in cloud space, so they do not jump when
+				// the mesh is rebuilt elsewhere. Slices run on through lighter and heavier rain alike: their
+				// strength changes along them, so they never stop on a line inside the rain.
+				boolean sliceX = west > 0 && Math.floorMod(mesh.centerX() + dx, slice) == 0;
+				boolean sliceZ = north > 0 && Math.floorMod(mesh.centerZ() + dz, slice) == 0;
+				int cw = shape.cellWidth();
+				if (north == 0 || sliceZ) {
+					put(out, dx, dz, base, DIR_NORTH, amount, outline, end(mesh, land, rain, edge, seam, size, x, z, cw), end(mesh, land, rain, edge, seam, size, x + 1, z, cw));
 				}
 
-				if (south < amount) {
-					put(out, dx, dz, base, DIR_SOUTH, amount, corner(edge, size, x, z + 1), corner(edge, size, x + 1, z + 1));
+				if (south == 0) {
+					put(out, dx, dz, base, DIR_SOUTH, amount, outline, end(mesh, land, rain, edge, seam, size, x, z + 1, cw), end(mesh, land, rain, edge, seam, size, x + 1, z + 1, cw));
 				}
 
-				if (west < amount || sliceX) {
-					put(out, dx, dz, base, DIR_WEST, amount, corner(edge, size, x, z), corner(edge, size, x, z + 1));
+				if (west == 0 || sliceX) {
+					put(out, dx, dz, base, DIR_WEST, amount, outline, end(mesh, land, rain, edge, seam, size, x, z, cw), end(mesh, land, rain, edge, seam, size, x, z + 1, cw));
 				}
 
-				if (east < amount) {
-					put(out, dx, dz, base, DIR_EAST, amount, corner(edge, size, x + 1, z), corner(edge, size, x + 1, z + 1));
+				if (east == 0) {
+					put(out, dx, dz, base, DIR_EAST, amount, outline, end(mesh, land, rain, edge, seam, size, x + 1, z, cw), end(mesh, land, rain, edge, seam, size, x + 1, z + 1, cw));
 				}
 			}
 		}
@@ -173,6 +190,73 @@ public final class RainShafts {
 	}
 
 	/**
+	 * How much rain a curtain stands for at the corner between columns u - 1, u and v - 1, v, 0..1:
+	 * the mean rain of the four (unknown ones left out), thinning over the last 180 blocks to the edge.
+	 */
+	/** The byte for one end of a curtain, at corner (u, v): its {@link #strength} and how much of it is snow. */
+	private static int end(
+		CloudMesher.Mesh mesh, @Nullable Aridity land, byte[] rain, int[] edge, float[] seam, int size, int u, int v, int cellWidth
+	) {
+		int strength = Math.round(strength(rain, edge, seam, size, u, v, cellWidth) * 63.0F);
+		int r = mesh.radius();
+		int snow = land == null ? 0 : (int) Math.round(3.0 * land.snowAt((mesh.centerX() + u - r - 1.0) * cellWidth, (mesh.centerZ() + v - r - 1.0) * cellWidth));
+		return strength << 2 | snow;
+	}
+
+	private static float strength(byte[] rain, int[] edge, float[] seam, int size, int u, int v, int cellWidth) {
+		int sum = 0;
+		int known = 0;
+		for (int z = v - 1; z <= v; z++) {
+			for (int x = u - 1; x <= u; x++) {
+				int r = rain[Math.max(0, Math.min(size - 1, x)) + Math.max(0, Math.min(size - 1, z)) * size];
+				if (r >= 0) {
+					sum += r;
+					known++;
+				}
+			}
+		}
+
+		if (known == 0) {
+			return 0.0F;
+		}
+
+		float t = Math.min(1.0F, corner(edge, size, u, v) * 0.25F * cellWidth / 180.0F);
+		float fade = t * t * (3.0F - 2.0F * t);
+		return (sum / (3.0F * known) * fade * seam[Math.max(0, Math.min(size - 1, u)) + Math.max(0, Math.min(size - 1, v)) * size]);
+	}
+
+	/**
+	 * Per corner, how much of the rain this mesh draws near its rims, 0..1. The meshes meet edge to edge
+	 * (a ring starts where the one inside it ends), and their rain areas, made of voxels of different
+	 * widths, do not line up there: a curtain cut off at the rim would end in a hard vertical edge. So
+	 * each mesh's rain fades out over the last tenth before its outer rim and the first tenth past its
+	 * hole, and the curtains thin out softly at the seam instead.
+	 */
+	private static float[] seamFade(int r, int innerRadius, int size) {
+		float[] fade = new float[size * size];
+		float outerWidth = Math.max(3.0F, r * 0.1F);
+		float innerWidth = Math.max(3.0F, innerRadius * 0.1F);
+		for (int v = 0; v < size; v++) {
+			for (int u = 0; u < size; u++) {
+				float d = (float) Math.hypot(u - r - 1, v - r - 1);
+				float f = smooth((r - d) / outerWidth);
+				if (innerRadius > 0) {
+					f *= smooth((d - innerRadius) / innerWidth);
+				}
+
+				fade[u + v * size] = f;
+			}
+		}
+
+		return fade;
+	}
+
+	private static float smooth(float t) {
+		t = Math.max(0.0F, Math.min(1.0F, t));
+		return t * t * (3.0F - 2.0F * t);
+	}
+
+	/**
 	 * Distance to the edge of the rain at the corner between columns u - 1, u and v - 1, v: the mean of
 	 * those four columns, in quarter columns (their sum), at most 255.
 	 */
@@ -187,7 +271,40 @@ public final class RainShafts {
 		return Math.min(255, sum);
 	}
 
-	private static void put(CloudMesher.FaceWriter out, int dx, int dz, int base, int direction, int amount, int edgeLow, int edgeHigh) {
-		out.put(dx, base & 63, dz, 0, direction | amount << 3, edgeLow, edgeHigh);
+	private static void put(
+		CloudMesher.FaceWriter out, int dx, int dz, int base, int direction, int amount, int outline, int endLow, int endHigh
+	) {
+		// A face with no outline around it (deep inside the rain) keeps its own direction.
+		int angle = outline >= 0 ? outline : switch (direction) {
+			case DIR_NORTH -> 12;
+			case DIR_SOUTH -> 4;
+			case DIR_WEST -> 8;
+			default -> 0;
+		};
+		out.put(dx, base & 63, dz, angle & 3, direction | amount << 3 | (angle >> 2) << 5, endLow, endHigh);
+	}
+
+	/**
+	 * Outward direction of the rain's outline near column (x, z), in 16 steps from +x (0) through +z (4),
+	 * from the slope of the distance to the edge over two columns each way; -1 where that is flat.
+	 */
+	private static int outlineAngle(int[] edge, int size, int x, int z) {
+		float gx = 0.0F;
+		float gz = 0.0F;
+		for (int k = -1; k <= 1; k++) {
+			gx += sample(edge, size, x - 2, z + k) - sample(edge, size, x + 2, z + k);
+			gz += sample(edge, size, x + k, z - 2) - sample(edge, size, x + k, z + 2);
+		}
+
+		if (gx * gx + gz * gz < 1.0F) {
+			return -1;
+		}
+
+		double angle = Math.atan2(gz, gx);
+		return (int) Math.floorMod(Math.round(angle / (Math.PI / 8.0)), 16L);
+	}
+
+	private static int sample(int[] edge, int size, int x, int z) {
+		return Math.min(MAX_EDGE, edge[Math.max(0, Math.min(size - 1, x)) + Math.max(0, Math.min(size - 1, z)) * size]);
 	}
 }

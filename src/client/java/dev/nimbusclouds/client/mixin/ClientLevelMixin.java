@@ -16,7 +16,7 @@ abstract class ClientLevelMixin {
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientLevel;getRainLevel(F)F")
 	)
 	private float nimbusclouds$localRainLevel(ClientLevel level, float partialTicks) {
-		return LocalWeather.rainLevel(level, partialTicks);
+		return LocalWeather.splashLevel(level, partialTicks);
 	}
 
 	@Redirect(

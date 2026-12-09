@@ -33,6 +33,7 @@
 	"nimbusclouds.config.cloudShade": "Nuvens escurecem a luz do sol",
 	"nimbusclouds.config.cloudShadows": "Sombras das nuvens no chão",
 	"nimbusclouds.config.localWeather": "Chuva sob nuvens de chuva",
+	"nimbusclouds.config.rainLevels": "Intensidade da chuva variável",
 	"nimbusclouds.config.shaderPackClouds": "Nuvens do Nimbus com shader pack",
 	"nimbusclouds.config.shaderPackOverlay": "Shader pack em uso: o Nimbus desenha as nuvens por cima do pack (desligue as nuvens do próprio pack)",
 	"nimbusclouds.config.giantStorms": "Cumulonimbos gigantes",

@@ -33,7 +33,8 @@ import org.slf4j.LoggerFactory;
  * now and then; the mesher threads only read that snapshot.
  *
  * <p>Each cell also keeps a second value, how humid the land is (see {@link #wet}): the volumetric
- * fog gathers over swamps, rivers and the sea, and never over a desert.
+ * fog gathers over swamps, rivers and the sea, and never over a desert. And a third, how cold it is
+ * (see {@link #cold}): rain seen from afar falls as snow there.
  */
 public final class AridityMap {
 	public static final AridityMap INSTANCE = new AridityMap();
@@ -55,7 +56,7 @@ public final class AridityMap {
 	private static final long PUBLISH_NANOS = TimeUnit.MILLISECONDS.toNanos(1000);
 	private static final long PREDICT_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(40);
 
-	private record ChunkSample(int generation, int chunkX, int chunkZ, int value, int wet) {
+	private record ChunkSample(int generation, int chunkX, int chunkZ, int value, int wet, int cold) {
 	}
 
 	@FunctionalInterface
@@ -92,6 +93,11 @@ public final class AridityMap {
 	 * gets fog; swamps and mangroves are the foggiest, then rivers, jungles, dense forests and the sea;
 	 * plains and other open land get a little.
 	 */
+	/** 1 where precipitation falls as snow at ground level (snowy plains, snowy taiga, frozen peaks...), 0 elsewhere. */
+	static int cold(Holder<Biome> biome) {
+		return biome.value().hasPrecipitation() && biome.value().getBaseTemperature() < 0.15F ? 1 : 0;
+	}
+
 	static float wet(Holder<Biome> biome) {
 		if (!biome.value().hasPrecipitation()) {
 			return 0.0F;
@@ -155,6 +161,7 @@ public final class AridityMap {
 		int minZ = chunk.getPos().getMinBlockZ();
 		int dry = 0;
 		float wet = 0.0F;
+		int cold = 0;
 		for (int q = 0; q < 16; q++) {
 			int x = (q & 3) * 4 + 2;
 			int z = (q >> 2) * 4 + 2;
@@ -162,10 +169,12 @@ public final class AridityMap {
 			Holder<Biome> biome = chunkBiome(chunk, minX + x, y, minZ + z);
 			dry += dry(biome);
 			wet += wet(biome);
+			cold += cold(biome);
 		}
 
 		this.samples.add(new ChunkSample(
-			this.generation, chunk.getPos().x(), chunk.getPos().z(), Math.round(dry * SEEN_MAX / 16.0F), Math.round(wet * SEEN_MAX / 16.0F)
+			this.generation, chunk.getPos().x(), chunk.getPos().z(), Math.round(dry * SEEN_MAX / 16.0F), Math.round(wet * SEEN_MAX / 16.0F),
+			Math.round(cold * SEEN_MAX / 16.0F)
 		));
 	}
 
@@ -219,6 +228,10 @@ public final class AridityMap {
 	private final Long2LongOpenHashMap seenWet = new Long2LongOpenHashMap();
 	/** Per cell: humidity predicted by the generator, 0..100. */
 	private final Long2ByteOpenHashMap predictedWet = new Long2ByteOpenHashMap();
+	/** Per cell: how cold each chunk is, laid out as in {@link #seen}. */
+	private final Long2LongOpenHashMap seenCold = new Long2LongOpenHashMap();
+	/** Per cell: coldness predicted by the generator, 0..100. */
+	private final Long2ByteOpenHashMap predictedCold = new Long2ByteOpenHashMap();
 	private int ownGeneration = -1;
 	private @Nullable BiomeLookup lookup;
 	private int scanCenterX;
@@ -239,6 +252,8 @@ public final class AridityMap {
 		this.predicted.defaultReturnValue((byte) -1);
 		this.seenWet.defaultReturnValue(-1L);
 		this.predictedWet.defaultReturnValue((byte) -1);
+		this.seenCold.defaultReturnValue(-1L);
+		this.predictedCold.defaultReturnValue((byte) -1);
 		while (true) {
 			try {
 				if (!this.step()) {
@@ -261,6 +276,8 @@ public final class AridityMap {
 			this.predicted.clear();
 			this.seenWet.clear();
 			this.predictedWet.clear();
+			this.seenCold.clear();
+			this.predictedCold.clear();
 			this.lookup = null;
 			this.scanRing = 0;
 			this.publishedRadius = -1;
@@ -291,6 +308,13 @@ public final class AridityMap {
 				long nowWet = oldWet & ~(15L << shift) | (long) sample.wet() << shift;
 				if (nowWet != oldWet) {
 					this.seenWet.put(key, nowWet);
+					this.dirty = true;
+				}
+
+				long oldCold = this.seenCold.get(key);
+				long nowCold = oldCold & ~(15L << shift) | (long) sample.cold() << shift;
+				if (nowCold != oldCold) {
+					this.seenCold.put(key, nowCold);
 					this.dirty = true;
 				}
 			}
@@ -350,6 +374,7 @@ public final class AridityMap {
 						Holder<Biome> biome = this.lookup.at(QuartPos.fromBlock(x), quartY, QuartPos.fromBlock(z));
 						this.predicted.put(key, (byte) (dry(biome) * 100));
 						this.predictedWet.put(key, (byte) Math.round(wet(biome) * 100.0F));
+						this.predictedCold.put(key, (byte) (cold(biome) * 100));
 						this.dirty = true;
 					}
 				}
@@ -393,6 +418,7 @@ public final class AridityMap {
 		int originZ = centerZ - cells;
 		float[] value = new float[side * side];
 		float[] wet = new float[side * side];
+		float[] cold = new float[side * side];
 		float[] weight = new float[side * side];
 		boolean any = false;
 		for (int j = 0; j < side; j++) {
@@ -403,6 +429,8 @@ public final class AridityMap {
 					float w = cellValue(this.seenWet, this.predictedWet, key);
 					value[i + j * side] = v;
 					wet[i + j * side] = Float.isNaN(w) ? 0.0F : w;
+					float c = cellValue(this.seenCold, this.predictedCold, key);
+					cold[i + j * side] = Float.isNaN(c) ? 0.0F : c;
 					weight[i + j * side] = 1.0F;
 					any = true;
 				}
@@ -418,6 +446,8 @@ public final class AridityMap {
 				blur(tmp, value, side, false);
 				blur(wet, tmp, side, true);
 				blur(tmp, wet, side, false);
+				blur(cold, tmp, side, true);
+				blur(tmp, cold, side, false);
 				blur(weight, tmp, side, true);
 				blur(tmp, weight, side, false);
 			}
@@ -425,9 +455,10 @@ public final class AridityMap {
 			for (int k = 0; k < value.length; k++) {
 				value[k] = weight[k] > 1.0E-4F ? Math.min(1.0F, value[k] / weight[k]) : 0.0F;
 				wet[k] = weight[k] > 1.0E-4F ? Math.min(1.0F, wet[k] / weight[k]) : 0.0F;
+				cold[k] = weight[k] > 1.0E-4F ? Math.min(1.0F, cold[k] / weight[k]) : 0.0F;
 			}
 
-			this.grid = new AridityGrid(originX, originZ, side, value, wet);
+			this.grid = new AridityGrid(originX, originZ, side, value, wet, cold);
 		}
 
 		this.publishedCenterX = centerX;
@@ -483,6 +514,14 @@ public final class AridityMap {
 
 		if (this.predictedWet.size() > this.predicted.size()) {
 			this.predictedWet.keySet().removeIf((long key) -> !this.predicted.containsKey(key));
+		}
+
+		if (this.seenCold.size() > this.seen.size()) {
+			this.seenCold.keySet().removeIf((long key) -> !this.seen.containsKey(key));
+		}
+
+		if (this.predictedCold.size() > this.predicted.size()) {
+			this.predictedCold.keySet().removeIf((long key) -> !this.predicted.containsKey(key));
 		}
 	}
 

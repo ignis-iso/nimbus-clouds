@@ -41,6 +41,7 @@ layout(location = 0) in vec3 relativePos;
 layout(location = 1) in vec4 vertexColor;
 layout(location = 2) in vec3 rainCoord;
 layout(location = 3) in vec2 faceNormal;
+layout(location = 4) in float snowFlag;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -71,13 +72,23 @@ void main() {
     // Each curtain stands for the rain between it and the next slice: thicker rain, more opaque.
     float alpha = 1.0 - exp(-RainStyle.w * rain * CellSize.w);
 
-    // Long soft streaks, finer ones over broad bands, slowly running down.
+    // Long soft streaks, finer ones over broad bands, slowly running down. Snow drifts down slowly
+    // in soft, rounder flurries instead.
     float depth = rainCoord.y;
     float t = FlowTime.y;
-    float streaks = noise(vec2(rainCoord.x / 2.5, (depth - t * 6.0) / 150.0)) * 0.5
+    float rainStreaks = noise(vec2(rainCoord.x / 2.5, (depth - t * 6.0) / 150.0)) * 0.5
         + noise(vec2(rainCoord.x / 11.0 + 3.7, (depth - t * 3.0) / 70.0)) * 0.3
         + noise(vec2(rainCoord.x / 45.0 - 8.1, depth / 400.0 + t * 0.01)) * 0.2;
-    alpha *= clamp(0.15 + 1.6 * (streaks - 0.2), 0.0, 1.6);
+    float rainLook = clamp(0.15 + 1.6 * (rainStreaks - 0.2), 0.0, 1.6);
+    float snowLook = 1.0;
+    if (snowFlag > 0.01) {
+        float flurries = noise(vec2(rainCoord.x / 7.0, (depth - t * 1.2) / 22.0)) * 0.45
+            + noise(vec2(rainCoord.x / 23.0 + 3.7, (depth - t * 0.8) / 60.0)) * 0.35
+            + noise(vec2(rainCoord.x / 60.0 - 8.1, depth / 300.0 + t * 0.01)) * 0.2;
+        snowLook = clamp(0.35 + 1.2 * (flurries - 0.25), 0.0, 1.4) * 1.15;
+    }
+
+    alpha *= mix(rainLook, snowLook, snowFlag);
 
     // Hidden in the cloud base at the top; it thins a little as it nears the ground.
     float h = clamp(depth / max(rainCoord.z, 1.0), 0.0, 1.0);
@@ -87,9 +98,13 @@ void main() {
     vec2 view = relativePos.xz / max(length(relativePos.xz), 0.001);
     alpha *= smoothstep(0.05, 0.5, abs(dot(view, faceNormal)));
 
-    // Close by, the game's own rain takes over.
+    // Close by, the game's own rain takes over: by horizontal distance, so the curtains right overhead
+    // (far away in a straight line, the cloud base is high up) do not show their flat panels when
+    // looking up from under the rain. And seen steeply from below, a curtain is a thin sheet whose
+    // straight edges would show: it fades out too.
     float horizontal = length(relativePos.xz);
-    alpha *= smoothstep(24.0, 140.0, length(relativePos));
+    alpha *= smoothstep(24.0, 140.0, horizontal);
+    alpha *= smoothstep(0.35, 0.75, horizontal / max(length(relativePos), 0.001));
 
     bool fogOff = FogColor.a <= 0.0;
     bool restricted = !fogOff && FogCloudsEnd < RainStyle.z * 0.95;

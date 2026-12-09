@@ -7,7 +7,7 @@ package dev.nimbusclouds.client.climate;
  * It also carries how humid the land is, smoothed the same way, for the volumetric fog.
  */
 public final class AridityGrid {
-	public static final AridityGrid EMPTY = new AridityGrid(0, 0, 0, new float[0], new float[0]);
+	public static final AridityGrid EMPTY = new AridityGrid(0, 0, 0, new float[0], new float[0], new float[0]);
 
 	/** World X of the first cell's corner, in cells. */
 	private final int originX;
@@ -16,13 +16,16 @@ public final class AridityGrid {
 	private final float[] values;
 	/** How humid the land is per cell, 0..1 (see AridityMap's wet), smoothed like the dryness. */
 	private final float[] wet;
+	/** How cold the land is per cell, 0..1 (1: snow falls there), smoothed the same way. */
+	private final float[] cold;
 
-	AridityGrid(int originX, int originZ, int side, float[] values, float[] wet) {
+	AridityGrid(int originX, int originZ, int side, float[] values, float[] wet, float[] cold) {
 		this.originX = originX;
 		this.originZ = originZ;
 		this.side = side;
 		this.values = values;
 		this.wet = wet;
+		this.cold = cold;
 	}
 
 	public boolean isEmpty() {
@@ -37,6 +40,11 @@ public final class AridityGrid {
 	/** How humid the land is under this world position, 0..1; 0 where nothing is known. */
 	public double humidityAt(double worldX, double worldZ) {
 		return this.sample(this.wet, worldX, worldZ);
+	}
+
+	/** How cold the land is under this world position, 0..1 (above 0.5 snow falls); 0 where nothing is known. */
+	public double coldAt(double worldX, double worldZ) {
+		return this.sample(this.cold, worldX, worldZ);
 	}
 
 	private double sample(float[] values, double worldX, double worldZ) {

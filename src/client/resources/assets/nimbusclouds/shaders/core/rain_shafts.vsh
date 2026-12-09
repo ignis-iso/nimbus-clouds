@@ -6,8 +6,13 @@
 #include <minecraft:projection.glsl>
 
 // Curtains of rain under the clouds, seen from afar (see RainShafts). Face layout, 8 bytes:
-//   0-1: x (int16)   2-3: z (int16)   4: cloud base layer   5: dir | rain (1..3) << 3
-//   6, 7: distance to the edge of the rain at the quad's two ends (low, high x or z), in quarter columns
+//   0-1: x (int16)   2-3: z (int16)   4: cloud base layer | outline angle (low 2 bits) << 6
+//   5: dir | rain (1..3) << 3 | outline angle (high 2 bits) << 5
+//   6, 7: the curtain at the quad's two ends (low, high x or z): how much rain it stands for (0..63,
+//         already faded towards the edge of the raining area) << 2 | how much of it is snow (0..3)
+// The outline angle (16 steps from +x towards +z) is the smoothed outward direction of the raining
+// area: curtains fade edge-on and lay out their streaks along it, so the staircase of voxel faces
+// does not show as stripes.
 layout(std140) uniform CloudInfo {
     vec4 CloudColor;   // vanilla cloud colour (time of day, rain)
     vec4 Origin;       // xyz: mesh origin relative to the camera, w: height of the ground below the rain, relative to the camera
@@ -28,6 +33,7 @@ layout(location = 0) out vec3 relativePos;
 layout(location = 1) out vec4 vertexColor;
 layout(location = 2) out vec3 rainCoord;
 layout(location = 3) out vec2 faceNormal;
+layout(location = 4) out float snowFlag;
 
 const int packedX = 0xF03CC3;
 const int packedY = 0x6666F0;
@@ -73,13 +79,18 @@ void main() {
 
     int cellX = (fetchByte(base) & 255) | (fetchByte(base + 1) << 8);
     int cellZ = (fetchByte(base + 2) & 255) | (fetchByte(base + 3) << 8);
-    int cellY = fetchByte(base + 4) & 63;
-    int dirAndRain = fetchByte(base + 5);
+    int layerByte = fetchByte(base + 4) & 255;
+    int cellY = layerByte & 63;
+    int dirAndRain = fetchByte(base + 5) & 255;
+    int outline = (layerByte >> 6) | (((dirAndRain >> 5) & 3) << 2);
     int direction = dirAndRain & 7;
-    float rain = float((dirAndRain >> 3) & 3) / 3.0;
     vec3 c = corner(direction * 4 + quadVertex);
     bool far = (direction < 4 ? c.x : c.z) > 0.5;
-    float edge = float(fetchByte(base + (far ? 7 : 6)) & 255) * 0.25 * CellSize.x;
+    // Blended along the curtain: the rain fades in at the edge of the raining area, and lightens or
+    // thickens gradually where showers and storms meet, so seen from below its base has no rim.
+    int end = fetchByte(base + (far ? 7 : 6)) & 255;
+    float rain = float(end >> 2) / 63.0;
+    float snow = float(end & 3) / 3.0;
     vec2 cell = vec2(cellX, cellZ) + c.xz;
     // From a little inside the cloud base (no seam under it) down to the ground.
     float top = Origin.y + (float(cellY) + 1.0) * CellSize.y;
@@ -89,22 +100,22 @@ void main() {
     pos.xz = cell * CellSize.xz + Origin.xz + flowAt(cell) * FlowTime.x;
     pos.y = upper ? top : bottom;
     // The wind carries the falling rain downwind: the curtain leans.
+    // Snow falls slower than rain, so the same wind carries it further sideways.
     if (!upper) {
-        pos.xz += FlowTime.zw * (top - bottom);
+        pos.xz += FlowTime.zw * (top - bottom) * (1.0 + snow);
     }
 
     pos.y -= skyDrop(pos.xz);
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
     relativePos = pos;
 
-    // Along the curtain, in blocks (parallel slices get different streaks), and depth below the base.
-    faceNormal = direction == 2 ? vec2(0.0, -1.0) : direction == 3 ? vec2(0.0, 1.0) : direction == 4 ? vec2(-1.0, 0.0) : vec2(1.0, 0.0);
-    bool alongX = direction < 4;
-    float along = (alongX ? cell.x : cell.y) * CellSize.x + (alongX ? float(cellZ) : float(cellX)) * 7.31 + float(direction) * 19.7;
+    // Along the smoothed outline, in blocks: the same coordinate runs on across the steps of the
+    // staircase, so the streaks do not break at every corner. Parallel slices get different streaks.
+    float angle = float(outline) * 0.39269908;
+    faceNormal = vec2(cos(angle), sin(angle));
+    vec2 local = cell * CellSize.xz;
+    float along = dot(local, vec2(-faceNormal.y, faceNormal.x)) + dot(local, faceNormal) * 0.37;
     rainCoord = vec3(along, upper ? 0.0 : top - bottom, top - bottom);
-    // Rain thins out towards the edges of the raining area instead of ending at a wall: from none at
-    // its outline, blended along each curtain, so seen from below its base fades in without a rim.
-    rain *= smoothstep(0.0, 180.0, edge);
 
     // Rain is lit like the shaded underside of the cloud it falls from. Looking towards the sun, the
     // drops scatter its light forward and the curtain shines.
@@ -115,6 +126,9 @@ void main() {
     vec3 color = mix(shadow, lightColor, lit);
     color = mix(color, color * mix(vec3(1.0), SunsetColor.rgb * 1.2, 0.4), SunsetColor.w);
     // Heavy rain is darker: it falls from deep, dark storm clouds.
-    color *= mix(1.0, 0.72, rain);
+    color *= mix(1.0, mix(0.72, 0.9, snow), rain);
+    // Snow is whiter than rain: the flakes scatter the light that drops let through.
+    color = mix(color, max(color, vec3(0.86)), 0.55 * snow);
+    snowFlag = snow;
     vertexColor = vec4(clamp(color * CloudColor.rgb, 0.0, 1.0), rain);
 }
