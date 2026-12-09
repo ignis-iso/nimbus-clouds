@@ -27,6 +27,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			return;
 		}
 
+		// NIMBUS_FOCUS=fog: the volumetric fog over a swamp, a river and a desert (a normal world too).
+		if ("fog".equals(System.getenv("NIMBUS_FOCUS"))) {
+			fogShots(context);
+			return;
+		}
+
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getConnection().waitForChunksRender();
 			world.getServer().runCommand("gamerule advance_time false");
@@ -61,6 +67,10 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			context.waitTicks(60);
 			shot(context, world, "time set 6000", "tp @a 0 -58 0 -60 -10", "6g_ground_shade_off");
 			setFlag(context, "cloudShade", true);
+			// Cloud shadows on the ground are on in the shot above; here without them.
+			setFlag(context, "cloudShadows", false);
+			shot(context, world, "time set 6000", "tp @a 0 -58 0 -60 -10", "6g2_ground_shadows_off");
+			setFlag(context, "cloudShadows", true);
 
 			// Local weather: clear sky, standing under a storm cell. It rains there and nowhere else.
 			setConfig(context, "stormFrequency", 1.0);
@@ -246,6 +256,140 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		}
 	}
 
+	// ---- Volumetric fog ----
+
+	/**
+	 * The volumetric fog in a normal world: a swamp and a river at dawn, at noon and at night, with the
+	 * fog on and off, a valley seen from above, and a desert at dawn, where there must be none.
+	 */
+	private static void fogShots(ClientGameTestContext context) {
+		try (TestSingleplayerContext world = context.worldBuilder()
+			.setUseConsistentSettings(false)
+			.adjustSettings(s -> {
+				s.setWorldType(s.getNormalPresetList().getFirst());
+				s.setSeed("nimbus-fog");
+				s.setAllowCommands(true);
+			})
+			.create()) {
+			world.getConnection().waitForChunksRender();
+			world.getServer().runCommand("gamerule advance_time false");
+			world.getServer().runCommand("gamemode spectator @a");
+			world.getServer().runCommand("weather clear");
+			context.runOnClient(mc -> mc.options.renderDistance().set(12));
+			setProfiling(context, true);
+			String[][] sites = {{"swamp", "swamp"}, {"river", "river"}, {"desert", "desert"}};
+			for (int s = 0; s < sites.length; s++) {
+				String biome = sites[s][1];
+				int[] at = world.getServer().computeOnServer(server -> {
+					net.minecraft.server.level.ServerLevel level = server.overworld();
+					var found = level.findClosestBiome3d(
+						b -> b.unwrapKey().map(k -> k.identifier().getPath().equals(biome)).orElse(false), net.minecraft.core.BlockPos.ZERO, 6400, 32, 64
+					);
+					return found == null ? null : new int[]{found.getFirst().getX(), found.getFirst().getZ()};
+				});
+				if (at == null) {
+					System.out.println("[nimbus-test] no " + biome + " near spawn");
+					continue;
+				}
+
+				String name = "g" + (s + 1) + "_" + sites[s][0];
+				int x = at[0];
+				int z = at[1];
+				// Load the place first, then stand 96 blocks west of it, a little above the ground, looking east.
+				world.getServer().runCommand("tp @a " + x + " 200 " + z);
+				context.waitTicks(100);
+				int ground = world.getServer().computeOnServer(server -> Math.max(
+					server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x - 96, z),
+					server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z)
+				));
+				System.out.printf("[nimbus-test] %s at %d,%d ground=%d%n", biome, x, z, ground);
+				String low = "tp @a " + (x - 96) + " " + (ground + 6) + " " + z + " -90 4";
+				String high = "tp @a " + (x - 160) + " " + (ground + 70) + " " + z + " -90 28";
+				boolean desert = "desert".equals(biome);
+				String[][] times = desert
+					? new String[][] {{"time set 0", "dawn"}, {"time set 6000", "noon"}}
+					: new String[][] {{"time set 0", "dawn"}, {"time set 2500", "morning"}, {"time set 6000", "noon"}, {"time set 18000", "night"}};
+				for (String[] time : times) {
+					fogShot(context, world, time[0], low, name + "_" + time[1]);
+					if (!"morning".equals(time[1])) {
+						setFlag(context, "volumetricFog", false);
+						fogShot(context, world, time[0], low, name + "_" + time[1] + "_off");
+						setFlag(context, "volumetricFog", true);
+					}
+				}
+
+				fogShot(context, world, "time set 0", high, name + "_dawn_above");
+				if (!desert) {
+					setFlag(context, "volumetricFog", false);
+					fogShot(context, world, "time set 0", high, name + "_dawn_above_off");
+					setFlag(context, "volumetricFog", true);
+				}
+			}
+
+			// A stone hut by the swamp with an open doorway: the fog drifts a little way in, never through the walls.
+			int[] hut = world.getServer().computeOnServer(server -> {
+				var found = server.overworld().findClosestBiome3d(
+					b -> b.is(net.minecraft.world.level.biome.Biomes.SWAMP), net.minecraft.core.BlockPos.ZERO, 6400, 32, 64
+				);
+				return found == null ? null : new int[]{found.getFirst().getX(), found.getFirst().getZ()};
+			});
+			if (hut != null) {
+				int hx = hut[0] - 70;
+				int hz = hut[1];
+				// Load the place first: the heightmap of an unloaded chunk says nothing.
+				world.getServer().runCommand("tp @a " + hx + " 200 " + hz);
+				context.waitTicks(100);
+				int hy = world.getServer().computeOnServer(server ->
+					server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, hx, hz));
+				world.getServer().runCommand("fill " + hx + " " + hy + " " + (hz - 5) + " " + (hx + 10) + " " + (hy + 6) + " " + (hz + 5) + " stone hollow");
+				world.getServer().runCommand("fill " + hx + " " + (hy + 1) + " " + (hz - 1) + " " + hx + " " + (hy + 3) + " " + (hz + 1) + " air");
+				fogShot(context, world, "time set 0", "tp @a " + (hx - 18) + " " + (hy + 3) + " " + hz + " -90 8", "g5_hut_door");
+				fogShot(context, world, "time set 0", "tp @a " + (hx + 8) + " " + (hy + 2) + " " + hz + " 90 0", "g5_hut_inside");
+				setFlag(context, "volumetricFog", false);
+				fogShot(context, world, "time set 0", "tp @a " + (hx + 8) + " " + (hy + 2) + " " + hz + " 90 0", "g5_hut_inside_off");
+				setFlag(context, "volumetricFog", true);
+			}
+
+			// Rain thickens the fog, even at noon.
+			world.getServer().runCommand("weather rain");
+			context.waitTicks(200);
+			int[] swamp = world.getServer().computeOnServer(server -> {
+				var found = server.overworld().findClosestBiome3d(
+					b -> b.is(net.minecraft.world.level.biome.Biomes.SWAMP), net.minecraft.core.BlockPos.ZERO, 6400, 32, 64
+				);
+				return found == null ? null : new int[]{found.getFirst().getX(), found.getFirst().getZ()};
+			});
+			if (swamp != null) {
+				int ground = world.getServer().computeOnServer(server ->
+					server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, swamp[0] - 96, swamp[1]));
+				fogShot(context, world, "time set 6000", "tp @a " + (swamp[0] - 96) + " " + (ground + 6) + " " + swamp[1] + " -90 4", "g4_swamp_noon_rain");
+			}
+
+			world.getServer().runCommand("weather clear");
+			setProfiling(context, false);
+		}
+	}
+
+	/** Like {@link #farShot}, at a given time, logging what the fog did and what it cost on the GPU. */
+	private static void fogShot(ClientGameTestContext context, TestSingleplayerContext world, String time, String tp, String name) {
+		world.getServer().runCommand(time);
+		world.getServer().runCommand(tp);
+		// Chunks, then the humidity map (1 s) and the fog map (3 s) catch up.
+		context.waitTicks(160);
+		context.takeScreenshot(name);
+		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " " + fogState() + " | " + rendererState()));
+	}
+
+	private static String fogState() {
+		try {
+			Class<?> c = Class.forName("dev.nimbusclouds.client.render.VolumetricFog");
+			Object instance = c.getField("INSTANCE").get(null);
+			return c.getMethod("debugState").invoke(instance) + " " + c.getMethod("timings").invoke(instance);
+		} catch (ReflectiveOperationException e) {
+			return "unavailable: " + e;
+		}
+	}
+
 	/** Under a giant storm, then a hollow tower standing in the clouds, seen from outside and from inside. */
 	private static void focusShots(ClientGameTestContext context, TestSingleplayerContext world) {
 		// NIMBUS_FOCUS=horizon shows only the horizon.
@@ -257,6 +401,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		// NIMBUS_FOCUS=perf measures frame times (no screenshots).
 		if ("perf".equals(System.getenv("NIMBUS_FOCUS"))) {
 			perfRuns(context, world);
+			return;
+		}
+
+		// NIMBUS_FOCUS=shadows shows the clouds' shadows on the ground, with the setting on and off.
+		if ("shadows".equals(System.getenv("NIMBUS_FOCUS"))) {
+			shadowShots(context, world);
 			return;
 		}
 
@@ -428,6 +578,31 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " rd=" + mc.options.renderDistance().get() + " " + rendererState()));
 	}
 
+	/** The voxels over the 384 blocks around the origin next to their shadow, as the renderer sees them now. */
+	private static void shadowMap(ClientGameTestContext context, String name) {
+		context.runOnClient(mc -> {
+			try {
+				Class<?> c = Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer");
+				Object instance = c.getField("INSTANCE").get(null);
+				java.nio.file.Path dir = mc.gameDirectory.toPath().resolve("screenshots");
+				java.nio.file.Files.createDirectories(dir);
+				c.getMethod("writeShadowMap", java.nio.file.Path.class, int.class, int.class, int.class)
+					.invoke(instance, dir.resolve(name + ".png"), -192, -192, 384);
+			} catch (ReflectiveOperationException | java.io.IOException e) {
+				throw new RuntimeException(e);
+			}
+		});
+	}
+
+	/** Like {@link #farShot}, at any time of day. */
+	private static void timedShot(ClientGameTestContext context, TestSingleplayerContext world, String time, String tp, String name) {
+		world.getServer().runCommand(time);
+		world.getServer().runCommand(tp);
+		context.waitTicks(200);
+		context.takeScreenshot(name);
+		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " rd=" + mc.options.renderDistance().get() + " " + rendererState()));
+	}
+
 	/** /fill in slabs small enough for the command's block limit. */
 	private static void fill(TestSingleplayerContext world, int x1, int y1, int z1, int x2, int y2, int z2, String block) {
 		int area = (x2 - x1 + 1) * (z2 - z1 + 1);
@@ -529,6 +704,99 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		setInt(context, "farDistance", 4096);
 		setInt(context, "maxDistance", 1280);
 		setInt(context, "heightOffset", 0);
+	}
+
+	/**
+	 * Shadows of the clouds on the flat ground, with mobs and a small building in them: from the ground at
+	 * noon, in the afternoon (long shadows to the east) and at night, straight down from below the clouds,
+	 * and from above the clouds (the shadows lie beside the gaps, away from the sun). Each with the
+	 * setting on and off, then the frame time with and without them.
+	 */
+	private static void shadowShots(ClientGameTestContext context, TestSingleplayerContext world) {
+		setConfig(context, "coverage", 0.55);
+		// With Voxy or Distant Horizons (-Pcompat=voxy or dh): the shadows on their distant terrain too.
+		net.fabricmc.loader.api.FabricLoader loader = net.fabricmc.loader.api.FabricLoader.getInstance();
+		if (loader.isModLoaded("voxy") || loader.isModLoaded("distanthorizons")) {
+			lodShadowShots(context, world, loader.isModLoaded("voxy") ? "voxy" : "dh");
+		}
+
+		context.runOnClient(mc -> mc.options.renderDistance().set(12));
+		// Something standing on the ground: a hut with a roof (its inside stays as it is) and a few cows.
+		world.getServer().runCommand("forceload add -16 -16 112 112");
+		fill(world, 30, -60, 12, 38, -55, 20, "stone_bricks");
+		fill(world, 31, -60, 13, 37, -56, 19, "air");
+		fill(world, 34, -60, 12, 34, -58, 12, "air");
+		for (int i = 0; i < 6; i++) {
+			world.getServer().runCommand("summon cow " + (14 + i * 4) + " -60 " + (4 + (i % 3) * 5) + " {NoAI:1b}");
+		}
+
+		String ground = "tp @a 0 -52 0 -60 22";
+		String[][] scenes = {
+			{"time set 6000", ground, "s1_noon_ground"},
+			{"time set 9500", ground, "s2_afternoon_ground"},
+			{"time set 6000", "tp @a 0 70 0 0 90", "s3_noon_straight_down"},
+			{"time set 9500", "tp @a 0 70 0 0 90", "s4_afternoon_straight_down"},
+			{"time set 9500", "tp @a 0 420 0 -60 55", "s5_afternoon_above_clouds"},
+			{"time set 18000", ground, "s6_night_ground"},
+			{"time set 4000", "tp @a 30 -52 30 180 20", "s7_morning_hut"},
+			// Up among the clouds: what is translucent (fading clouds, rain curtains) must not take the ground's shadow.
+			{"time set 6000", "tp @a 0 215 0 -60 -6", "s9_noon_among_clouds"},
+		};
+		for (String[] scene : scenes) {
+			timedShot(context, world, scene[0], scene[1], scene[2]);
+			if (scene[2].contains("straight_down")) {
+				shadowMap(context, scene[2] + "_map");
+			}
+
+			// Long enough for the sky light to settle where it was without the shadows (it eases over a second).
+			setFlag(context, "cloudShadows", false);
+			context.waitTicks(40);
+			context.takeScreenshot(scene[2] + "_off");
+			setFlag(context, "cloudShadows", true);
+		}
+
+		// Improved transparency draws the shadows before the translucent world instead of after it.
+		setImprovedTransparency(context, true);
+		timedShot(context, world, "time set 6000", ground, "s8_noon_ground_oit");
+		setImprovedTransparency(context, false);
+
+		// GPU time of the pass (each tick of the test renders one frame), and the clouds' own for scale.
+		world.getServer().runCommand("time set 6000");
+		world.getServer().runCommand(ground);
+		setProfiling(context, true);
+		context.waitTicks(300);
+		context.runOnClient(mc -> System.out.println("[NimbusPerf] shadows on " + timings() + " | " + rendererState()));
+		setProfiling(context, false);
+		setFlag(context, "cloudShadows", true);
+		setConfig(context, "coverage", 0.5);
+		context.runOnClient(mc -> mc.options.renderDistance().set(5));
+	}
+
+	/**
+	 * The shadows on Voxy's or Distant Horizons' terrain: the game's own terrain only reaches 96 blocks,
+	 * everything farther is theirs. Their terrain is loaded first with a long render distance.
+	 */
+	private static void lodShadowShots(ClientGameTestContext context, TestSingleplayerContext world, String mod) {
+		context.runOnClient(mc -> mc.options.renderDistance().set(20));
+		world.getServer().runCommand("tp @a 0 60 0 -60 25");
+		context.waitTicks(mod.equals("dh") ? 900 : 500);
+		context.runOnClient(mc -> mc.options.renderDistance().set(6));
+		String[][] scenes = {
+			{"time set 9500", "tp @a 0 60 0 -60 25", "l1_" + mod + "_afternoon_down"},
+			{"time set 6000", "tp @a 0 -20 0 -60 8", "l2_" + mod + "_noon_low"},
+		};
+		for (String[] scene : scenes) {
+			timedShot(context, world, scene[0], scene[1], scene[2]);
+			setFlag(context, "cloudShadows", false);
+			context.waitTicks(40);
+			context.takeScreenshot(scene[2] + "_off");
+			setFlag(context, "cloudShadows", true);
+		}
+
+		setProfiling(context, true);
+		context.waitTicks(300);
+		context.runOnClient(mc -> System.out.println("[NimbusPerf] " + mod + " shadows on " + timings() + " | " + rendererState()));
+		setProfiling(context, false);
 	}
 
 	/** The clouds from sea level with the base at several minimum heights (0 = vanilla height). */

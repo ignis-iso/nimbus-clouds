@@ -83,6 +83,11 @@ public final class NimbusConfig {
 	public boolean shaderPackClouds = true;
 	/** Visual only: sunlight (and moonlight) dims while a cloud passes in front of the sun. */
 	public boolean cloudShade = true;
+	/**
+	 * Visual only: the ground (and whatever stands on it) darkens under the low clouds and the giant
+	 * storms, along the light of the sun or moon, softer under thin clouds. Off with a shader pack.
+	 */
+	public boolean cloudShadows = true;
 	/** Giant cumulonimbus, up to about a kilometre tall with an anvil on top; more with storms and thunder. */
 	public boolean giantStorms = true;
 	/** Curtains of rain hanging under distant storms and showers. */
@@ -98,6 +103,15 @@ public final class NimbusConfig {
 	public int farDistance = 4096;
 	/** Opacity multiplier for clouds, 0.2..1. */
 	public double opacity = 1.0;
+
+	// ---- Volumetric fog ----
+	/**
+	 * Ground fog that pools in valleys, lowlands and over water: thick at dawn, gone by midday, more
+	 * over humid biomes (swamps, rivers, jungles), none over deserts. Off with an Iris shader pack.
+	 */
+	public boolean volumetricFog = true;
+	/** How dense the fog is, 0..2 (1 is the default look). */
+	public double fogIntensity = 1.0;
 
 	public static NimbusConfig get() {
 		return instance;
@@ -181,6 +195,7 @@ public final class NimbusConfig {
 		if (Double.isNaN(this.evolutionSpeed)) this.evolutionSpeed = 1.0;
 		if (Double.isNaN(this.stormFrequency)) this.stormFrequency = 0.35;
 		if (Double.isNaN(this.opacity)) this.opacity = 1.0;
+		this.fogIntensity = Double.isNaN(this.fogIntensity) ? 1.0 : clamp(this.fogIntensity, 0.0, 2.0);
 	}
 
 	private static int clamp(int v, int min, int max) {

@@ -5,6 +5,7 @@ import dev.nimbusclouds.client.climate.AridityMap;
 import dev.nimbusclouds.client.config.NimbusConfig;
 import dev.nimbusclouds.client.config.NimbusConfigScreen;
 import dev.nimbusclouds.client.compat.DistantHorizonsCompat;
+import dev.nimbusclouds.client.compat.DistantHorizonsShadows;
 import dev.nimbusclouds.client.render.NimbusCloudRenderer;
 import dev.nimbusclouds.client.render.NimbusPipelines;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
@@ -29,6 +30,11 @@ public final class NimbusCloudsClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(AridityMap.INSTANCE::onEndTick);
 		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> DistantHorizonsCompat.update(NimbusCloudRenderer.enabled()));
 		ClientTickEvents.END_CLIENT_TICK.register(LocalWeather::tick);
+		// Cloud shadows on Distant Horizons' terrain, which the game's depth never sees. The class is only
+		// touched with DH installed: loading it checks DH's types.
+		if (DistantHorizonsCompat.loaded()) {
+			DistantHorizonsShadows.register();
+		}
 
 		// /nimbusclouds opens the settings screen, for players without Mod Menu.
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(

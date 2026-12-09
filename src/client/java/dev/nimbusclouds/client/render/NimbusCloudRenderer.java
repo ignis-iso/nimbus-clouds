@@ -1,5 +1,6 @@
 package dev.nimbusclouds.client.render;
 
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -23,8 +24,10 @@ import dev.nimbusclouds.client.climate.AridityMap;
 import dev.nimbusclouds.client.terrain.TerrainContext;
 import dev.nimbusclouds.client.terrain.TerrainGrid;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalDouble;
@@ -43,6 +46,7 @@ import net.minecraft.world.attribute.EnvironmentAttributeProbe;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 import org.joml.Vector4f;
@@ -91,6 +95,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private static final int[][] SHADE_SAMPLES = {{0, 0}, {10, 0}, {-10, 0}, {0, 10}, {0, -10}, {7, 7}, {-7, -7}, {7, -7}, {-7, 7}};
 	/** Light under a thick cloud, as a fraction of the open-sky light. */
 	private static final float SHADE_DEPTH = 0.45F;
+	/**
+	 * The same with the shadows on the ground: they already darken the ground, the buildings and the mobs
+	 * where the clouds are; the sky light only dims a little more for the rest (the hand, water, particles).
+	 */
+	private static final float SHADE_DEPTH_WITH_SHADOWS = 0.15F;
 	private static final float SHADE_SECONDS = 1.2F;
 	/**
 	 * The sky slopes down with distance like a shallow cone (a round planet's curve looks too round in
@@ -150,6 +159,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private String lastPrepareInfo = "never";
 	/** Terrain heights for the shaders: no cloud or rain below them. */
 	private final TerrainCut terrainCut = new TerrainCut();
+	/** Shadows of the low clouds and the giant storms on the ground. */
+	private final CloudShadows shadows = new CloudShadows();
 	/** How far a cloud sinks per square block of horizontal distance: 1 / (2 × planet radius). */
 	/** Slope of the sky cone, blocks down per block out. */
 	private float skySlope;
@@ -257,6 +268,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		this.terrainCut.close();
+		this.shadows.release();
 	}
 
 	public void prepare(
@@ -298,9 +310,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		double seconds = (gameTime + (double) partialTicks) / 20.0;
 		double cloudBottom = Math.max(bottomY + config.heightOffset, config.minHeight > 0 ? config.minHeight : Double.NEGATIVE_INFINITY);
 		this.deckBottomY = cloudBottom;
-		LightState light = computeLight(minecraft, config, partialTicks, rain);
-		this.terrainCut.update(config.terrainInteraction, cameraPos);
-		this.terrainUniform = this.terrainCut.uniform(cameraPos);
+		LightState light = computeLight(minecraft, config.sunLighting, partialTicks, rain);
+		// The shadows need the terrain heights too (to leave caves alone), even when the clouds ignore the terrain.
+		boolean shadowsOn = config.cloudShadows && !IrisCompat.shaderPackInUse();
+		this.terrainCut.update(config.terrainInteraction || shadowsOn, cameraPos);
+		this.terrainUniform = config.terrainInteraction ? this.terrainCut.uniform(cameraPos) : new float[4];
 		int radiusBlocks = Math.min(range * 16, config.maxDistance);
 		if (cloudStatus == CloudStatus.FAST) {
 			radiusBlocks /= 2;
@@ -379,7 +393,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(6 * quads);
 		}
 
-		this.updateSkyShade(config, light, cameraPos, rain);
+		this.updateSkyShade(config, light, cameraPos, rain, shadowsOn);
+		this.prepareShadows(shadowsOn, config, config.sunLighting ? light : computeLight(minecraft, true, partialTicks, rain), cameraPos, cloudBottom, seconds);
 
 		float farthest = 0.0F;
 		for (Layer layer : this.layers) {
@@ -576,7 +591,88 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		return low.base + lowest * m.shape().cellHeight();
 	}
 
-	private void updateSkyShade(NimbusConfig config, LightState light, Vec3 cameraPos, float rain) {
+	/**
+	 * Hands this frame's low clouds and giant storms to the shadows (see {@link CloudShadows}). The
+	 * shadows follow the real sun even when the clouds are not lit by it.
+	 */
+	private void prepareShadows(boolean on, NimbusConfig config, LightState light, Vec3 cameraPos, double cloudBottom, double seconds) {
+		List<CloudShadows.Source> near = new ArrayList<>(2);
+		List<CloudShadows.Source> far = new ArrayList<>(2 + FAR_RINGS);
+		for (Layer layer : this.layers) {
+			CloudMesher.Mesh m = layer.mesh;
+			if (!on || m == null || layer.kind != CloudKind.CUMULUS && layer.kind != CloudKind.CUMULONIMBUS) {
+				continue;
+			}
+
+			CloudShadows.Source source = new CloudShadows.Source(
+				m, layer.spaceOffsetX, layer.spaceOffsetZ, layer.base, layer.flowX, layer.flowZ, layer.sinceBuild, (float) config.opacity * layer.kind.opacity
+			);
+			// The coarse map (for Voxy's or Distant Horizons' terrain) takes the rings of distant clouds too.
+			far.add(source);
+			if (!layer.far) {
+				near.add(source);
+			}
+		}
+
+		// Where cloud space sits relative to the world: it slides with the wind (see Layer.prepare).
+		double windAngle = Math.toRadians(config.windDirection);
+		double travelled = config.windSpeed * CloudKind.CUMULUS.windFactor * seconds;
+		Minecraft minecraft = Minecraft.getInstance();
+		int viewBlocks = minecraft.options.getEffectiveRenderDistance() * 16;
+		int lodBlocks = Math.max(DistantHorizonsCompat.renderDistanceBlocks(), VoxyCompat.renderDistanceBlocks());
+		this.shadows.prepare(
+			on, near.toArray(CloudShadows.Source[]::new), far.toArray(CloudShadows.Source[]::new), cloudBottom + CloudKind.CUMULUS.altitude, light.dirX(),
+			light.dirY(), light.dirZ(), light.strength(), cameraPos, -Math.cos(windAngle) * travelled, -Math.sin(windAngle) * travelled, viewBlocks, lodBlocks,
+			this.skySlope, this.skyFlat, on ? this.terrainCut.uniform(cameraPos) : new float[4]
+		);
+	}
+
+	/** Shadows wait to be drawn this frame (the classic translucent world is then drawn after them). */
+	public static boolean shadowsPending() {
+		NimbusCloudRenderer self = INSTANCE;
+		return !self.failed && enabled() && self.shadows.pending();
+	}
+
+	/**
+	 * Darkens the ground under the clouds in the frame drawn so far (see {@link CloudShadows}): called
+	 * after the opaque world, before the translucent one when the game draws that separately.
+	 */
+	public static void renderShadows(RenderTarget target) {
+		NimbusCloudRenderer self = INSTANCE;
+		if (self.failed || !enabled()) {
+			return;
+		}
+
+		try {
+			self.shadows.render(target, self.terrainCut.buffer());
+		} catch (RuntimeException e) {
+			// Never take the game (or the clouds) down because of the shadows.
+			LOGGER.error("Nimbus Clouds failed to draw the cloud shadows", e);
+			self.shadows.release();
+		}
+	}
+
+	/**
+	 * The same over Distant Horizons' picture of its terrain, before it joins the game's (see
+	 * {@code DistantHorizonsShadows}): that terrain has its own depth, which the game's never sees.
+	 */
+	public static void renderShadowsOver(
+		GpuTextureView color, GpuTextureView depth, Matrix4fc projection, Matrix4fc modelView, boolean zeroToOne, float emptyDepth
+	) {
+		NimbusCloudRenderer self = INSTANCE;
+		if (self.failed || !enabled()) {
+			return;
+		}
+
+		try {
+			self.shadows.renderOver(color, depth, projection, modelView, zeroToOne, emptyDepth, self.terrainCut.buffer());
+		} catch (RuntimeException e) {
+			LOGGER.error("Nimbus Clouds failed to draw the cloud shadows over Distant Horizons", e);
+			self.shadows.release();
+		}
+	}
+
+	private void updateSkyShade(NimbusConfig config, LightState light, Vec3 cameraPos, float rain, boolean shadowsOn) {
 		float target = 1.0F;
 		if (config.cloudShade) {
 			float through = 1.0F;
@@ -587,7 +683,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			}
 
 			// Rain already darkens the sky in vanilla: do not darken it twice.
-			target = 1.0F - SHADE_DEPTH * (1.0F - 0.6F * rain) * (1.0F - through);
+			target = 1.0F - (shadowsOn ? SHADE_DEPTH_WITH_SHADOWS : SHADE_DEPTH) * (1.0F - 0.6F * rain) * (1.0F - through);
 		}
 
 		long now = System.nanoTime();
@@ -703,6 +799,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		/** Cloud space minus world space at the last prepare, local wind at the camera included. */
 		double spaceOffsetX;
 		double spaceOffsetZ;
+		/** How far the local wind at the camera has carried the columns since the mesh's step began, and how long ago that was. */
+		float flowX;
+		float flowZ;
+		float sinceBuild;
 		double base;
 		@Nullable MappableRingBuffer ubo;
 		@Nullable MappableRingBuffer meshBuffer;
@@ -837,6 +937,9 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 			this.spaceOffsetX = cloudSpaceX - flowX - cameraPos.x;
 			this.spaceOffsetZ = cloudSpaceZ - flowZ - cameraPos.z;
+			this.flowX = flowX;
+			this.flowZ = flowZ;
+			this.sinceBuild = sinceBuild;
 			this.base = base;
 
 			// The camera is always in the distant mesh's hole: it has no faces around the camera.
@@ -1312,13 +1415,13 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	 * @param tint     hue of the sky, used for the shaded parts of the clouds
 	 * @param sunset   sunrise/sunset colour (rgb) and amount (w)
 	 */
-	private record LightState(
+	record LightState(
 		float dirX, float dirY, float dirZ, float meshX, float meshY, float meshZ, float strength, Vector3f tint, Vector4f sunset
 	) {
 	}
 
-	private static LightState computeLight(Minecraft minecraft, NimbusConfig config, float partialTicks, float rain) {
-		if (!config.sunLighting) {
+	static LightState computeLight(Minecraft minecraft, boolean sunLighting, float partialTicks, float rain) {
+		if (!sunLighting) {
 			return new LightState(0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, new Vector3f(1.0F), new Vector4f(1.0F, 1.0F, 1.0F, 0.0F));
 		}
 
@@ -1448,7 +1551,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 	/** Debugging aid: GPU time per level and CPU time of the per-frame preparation (needs {@link #profiling}). */
 	public String timings() {
-		return this.gpuTimer.describe() + String.format(Locale.ROOT, " prepareCpu=%.2fms", this.prepareNanos / 1.0e6);
+		return this.gpuTimer.describe() + String.format(Locale.ROOT, " prepareCpu=%.2fms ", this.prepareNanos / 1.0e6) + this.shadows.timings();
 	}
 
 	/** One-line summary for debugging and the automated test (details of the low level, faces of all). */
@@ -1467,7 +1570,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			+ (m != null && m.flow() != null ? " " + m.flow().stats() : "")
 			+ (m != null && m.terrain() != null ? " terrain=" + m.terrain().describe() : " terrain=none")
 			+ " " + AridityMap.INSTANCE.grid().describe() + (m != null && m.aridity() != null ? " meshDry" : "")
-			+ " buildMs=" + low.lastBuildMillis + " lastPrepare=" + this.lastPrepareInfo;
+			+ " buildMs=" + low.lastBuildMillis + " shadows=" + this.shadows.describe() + " lastPrepare=" + this.lastPrepareInfo;
 	}
 
 	/**
@@ -1475,6 +1578,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	 * Brightness is cloud top height, yellow means the base was lifted, red marks ground that reaches the clouds;
 	 * open sky is blue over wet land and sand-coloured over dry land.
 	 */
+	/** Debugging aid: the voxels above a square of the world next to their shadow (see {@link CloudShadows#writeDebugMap}). */
+	public void writeShadowMap(java.nio.file.Path file, int worldX0, int worldZ0, int sizeBlocks) throws java.io.IOException {
+		this.shadows.writeDebugMap(file, worldX0, worldZ0, sizeBlocks);
+	}
+
 	public void writeTopMap(java.nio.file.Path file, int worldX0, int worldZ0, int sizeBlocks) throws java.io.IOException {
 		CloudMesher.Mesh m = this.layers[CloudKind.CUMULUS.ordinal()].mesh;
 		if (m == null) {
@@ -1554,7 +1662,9 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		this.terrainCut.close();
+		this.shadows.close();
 		this.gpuTimer.close();
 		SkyHorizon.close();
+		VolumetricFog.INSTANCE.close();
 	}
 }
