@@ -28,6 +28,30 @@ public final class CloudField {
 	private final GradientNoise detailNoise;
 	private final GradientNoise stormNoise;
 	private final Aridity aridity;
+	/**
+	 * The giant storms already worked out, by grid cell: every column asks for the nine cells around
+	 * it, and neighbouring columns ask for the same ones. Entries are immutable, so threads may share
+	 * them without locking (a lost write only means working one out again).
+	 */
+	private final GiantEntry[] giants = new GiantEntry[GIANT_CACHE];
+	private static final int GIANT_CACHE = 256;
+
+	private record GiantEntry(int i, int j, double t, Giant giant) {
+	}
+
+	/** The fractal noises of this field at its shape's time, one set per thread (see GradientNoise.Fbm). */
+	private final ThreadLocal<Fractals> fractals = ThreadLocal.withInitial(Fractals::new);
+
+	private final class Fractals {
+		final double t = CloudField.this.shape.time();
+		final GradientNoise.Fbm macro = CloudField.this.coverageNoise.fbm(this.t * 0.15, 2);
+		final GradientNoise.Fbm coverage = CloudField.this.coverageNoise.fbm(this.t, 4);
+		final GradientNoise.Fbm storm = CloudField.this.stormNoise.fbm(this.t * 0.4, 2);
+		final GradientNoise.Fbm patch = CloudField.this.coverageNoise.fbm(this.t * 0.5, 3);
+		final GradientNoise.Fbm cirrusRegion = CloudField.this.stormNoise.fbm(this.t * 0.3, 2);
+		final GradientNoise.Fbm streak = CloudField.this.coverageNoise.fbm(this.t, 3);
+		final GradientNoise.Fbm strataRegion = CloudField.this.stormNoise.fbm(this.t * 0.15, 2);
+	}
 
 	public CloudField(CloudShape shape) {
 		this(shape, null);
@@ -183,8 +207,9 @@ public final class CloudField {
 			massif = terrain.grid().massifHeight(worldX, worldZ);
 		}
 
-		double macro = this.coverageNoise.fbm2(bx / 3000.0 + 311.7, bz / 3000.0 - 73.3, t * 0.15, 2);
-		double n = this.coverageNoise.fbm2(bx / 270.0, bz / 270.0, t, 4);
+		Fractals fractals = this.fractals.get();
+		double macro = fractals.macro.at(bx / 3000.0 + 311.7, bz / 3000.0 - 73.3);
+		double n = fractals.coverage.at(bx / 270.0, bz / 270.0);
 		double n01 = Math.max(0.0, Math.min(1.0, 0.5 + n * 0.95));
 		double threshold = Math.max(0.0, Math.min(1.0, 1.0 - s.coverage() - macro * 0.25));
 		double strength = (n01 - threshold) / Math.max(1.0 - threshold, 0.08);
@@ -193,7 +218,7 @@ public final class CloudField {
 		double dry = this.dryness(cloudX, cloudZ);
 		double storm = 0.0;
 		if (s.stormThreshold() < 1.0) {
-			double sn = this.stormNoise.fbm2(bx / 3200.0 + 91.3, bz / 3200.0 - 47.1, t * 0.4, 2);
+			double sn = fractals.storm.at(bx / 3200.0 + 91.3, bz / 3200.0 - 47.1);
 			storm = smoothstep(s.stormThreshold(), s.stormThreshold() + 0.07, 0.5 + sn * 0.95) * (1.0 - dry);
 			if (storm > 0.0) {
 				strength = Math.max(strength, storm * (0.6 + 0.4 * n01));
@@ -223,6 +248,10 @@ public final class CloudField {
 		int h = s.cellHeight();
 		double dx = bx / 52.0;
 		double dz = bz / 52.0;
+		// The detail noise of this column, octave by octave (see detail()).
+		GradientNoise.Line octave1 = this.detailNoise.line().at(dx, dz);
+		GradientNoise.Line octave2 = this.detailNoise.line().at(dx * 2.1, dz * 2.1);
+		GradientNoise.Line octave3 = this.detailNoise.line().at(dx * 4.3, dz * 4.3);
 		long mask = 0L;
 		for (int y = 0; y < s.layers(); y++) {
 			double yb = (y + 0.5) * h;
@@ -230,7 +259,8 @@ public final class CloudField {
 				break;
 			}
 
-			double d = this.detail(dx, yb / 44.0 - t * 2.0, dz);
+			double dy = yb / 44.0 - t * 2.0;
+			double d = octave1.noise(dy) * 0.62 + octave2.noise(dy * 2.1) * 0.27 + octave3.noise(dy * 4.3) * 0.11;
 			double rel = yb / maxHeight;
 			// Strength left after the dome shaping: positive means inside the cloud.
 			double edge = strength + 0.32 * d - 0.45 * rel * rel;
@@ -257,7 +287,7 @@ public final class CloudField {
 	 */
 	private long altocumulus(double bx, double bz, double t, double compression, double dry) {
 		CloudShape s = this.shape;
-		double patch = this.coverageNoise.fbm2(bx / 1400.0, bz / 1400.0, t * 0.5, 3);
+		double patch = this.fractals.get().patch.at(bx / 1400.0, bz / 1400.0);
 		// Patchy sheets: at 30% coverage roughly half the sky holds a field of puffs (fewer over dry land).
 		double sheet = (patch * 1.4 + s.coverage() - 0.3) * 2.5 + compression * s.convergence() - 2.0 * dry;
 		if (sheet <= 0.0) {
@@ -284,8 +314,9 @@ public final class CloudField {
 		CloudShape s = this.shape;
 		double along = bx * Math.cos(s.windAngle()) + bz * Math.sin(s.windAngle());
 		double across = -bx * Math.sin(s.windAngle()) + bz * Math.cos(s.windAngle());
-		double region = this.stormNoise.fbm2(bx / 2600.0, bz / 2600.0, t * 0.3, 2);
-		double streak = this.coverageNoise.fbm2(along / 760.0, across / 48.0, t, 3);
+		Fractals fractals = this.fractals.get();
+		double region = fractals.cirrusRegion.at(bx / 2600.0, bz / 2600.0);
+		double streak = fractals.streak.at(along / 760.0, across / 48.0);
 		double hook = this.detailNoise.noise2(along / 140.0, across / 30.0) * 0.25;
 		double value = 0.5 + streak * 0.95 + hook + region * 0.45;
 		return value > 1.0 - s.coverage() * 0.75 ? 1L : 0L;
@@ -297,7 +328,7 @@ public final class CloudField {
 	 */
 	private long stratospheric(double bx, double bz, double t) {
 		CloudShape s = this.shape;
-		double region = this.stormNoise.fbm2(bx / 5200.0 + 17.0, bz / 5200.0 - 5.0, t * 0.15, 2);
+		double region = this.fractals.get().strataRegion.at(bx / 5200.0 + 17.0, bz / 5200.0 - 5.0);
 		double presence = (region - 0.2) * 3.0 * s.coverage();
 		if (presence <= 0.0) {
 			return 0L;
@@ -368,6 +399,20 @@ public final class CloudField {
 
 	/** The giant storm of grid cell (i, j) at noise time t, or null when there is none right now. */
 	public Giant giant(int i, int j, double t) {
+		int slot = (i * 31 + j) & (GIANT_CACHE - 1);
+		GiantEntry entry = this.giants[slot];
+		if (entry != null && entry.i() == i && entry.j() == j && entry.t() == t) {
+			return entry.giant();
+		}
+
+		Giant giant = this.computeGiant(i, j, t);
+		this.giants[slot] = new GiantEntry(i, j, t, giant);
+		return giant;
+	}
+
+	private static final Species[] SPECIES = Species.values();
+
+	private Giant computeGiant(int i, int j, double t) {
 		CloudShape s = this.shape;
 		long h = mixBits(s.seed() * 31L + i * 0x632BE59BD9B4E019L + j * 0x85157AF5L);
 		if (unit(h, 0) >= s.giantStorms()) {
@@ -390,7 +435,7 @@ public final class CloudField {
 		}
 
 		boolean supercell = form == 3;
-		Species species = supercell ? Species.INCUS : Species.values()[form];
+		Species species = supercell ? Species.INCUS : SPECIES[form];
 		double x = (i + 0.2 + 0.6 * unit(h, 4)) * GIANT_SPACING;
 		double z = (j + 0.2 + 0.6 * unit(h, 5)) * GIANT_SPACING;
 		// Over dry land a storm cannot feed: it shrinks and rains out, and grows back if it drifts off it.
