@@ -197,13 +197,13 @@ public final class RainShafts {
 	private static int end(
 		CloudMesher.Mesh mesh, @Nullable Aridity land, byte[] rain, int[] edge, float[] seam, int size, int u, int v, int cellWidth
 	) {
-		int strength = Math.round(strength(rain, edge, seam, size, u, v, cellWidth) * 63.0F);
 		int r = mesh.radius();
+		int strength = Math.round(strength(rain, edge, seam, r, mesh.innerRadius(), size, u, v, cellWidth) * 63.0F);
 		int snow = land == null ? 0 : (int) Math.round(3.0 * land.snowAt((mesh.centerX() + u - r - 1.0) * cellWidth, (mesh.centerZ() + v - r - 1.0) * cellWidth));
 		return strength << 2 | snow;
 	}
 
-	private static float strength(byte[] rain, int[] edge, float[] seam, int size, int u, int v, int cellWidth) {
+	private static float strength(byte[] rain, int[] edge, float[] seam, int radius, int innerRadius, int size, int u, int v, int cellWidth) {
 		int sum = 0;
 		int known = 0;
 		for (int z = v - 1; z <= v; z++) {
@@ -222,7 +222,7 @@ public final class RainShafts {
 
 		float t = Math.min(1.0F, corner(edge, size, u, v) * 0.25F * cellWidth / 180.0F);
 		float fade = t * t * (3.0F - 2.0F * t);
-		return (sum / (3.0F * known) * fade * seam[Math.max(0, Math.min(size - 1, u)) + Math.max(0, Math.min(size - 1, v)) * size]);
+		return (sum / (3.0F * known) * fade * seamAt(seam, radius, innerRadius, size, Math.max(0, Math.min(size - 1, u)), Math.max(0, Math.min(size - 1, v))));
 	}
 
 	/**
@@ -233,22 +233,30 @@ public final class RainShafts {
 	 * hole, and the curtains thin out softly at the seam instead.
 	 */
 	private static float[] seamFade(int r, int innerRadius, int size) {
+		// Only the corners of raining columns are ever asked for: work each out on first use.
 		float[] fade = new float[size * size];
-		float outerWidth = Math.max(3.0F, r * 0.1F);
-		float innerWidth = Math.max(3.0F, innerRadius * 0.1F);
-		for (int v = 0; v < size; v++) {
-			for (int u = 0; u < size; u++) {
-				float d = (float) Math.hypot(u - r - 1, v - r - 1);
-				float f = smooth((r - d) / outerWidth);
-				if (innerRadius > 0) {
-					f *= smooth((d - innerRadius) / innerWidth);
-				}
+		java.util.Arrays.fill(fade, Float.NaN);
+		return fade;
+	}
 
-				fade[u + v * size] = f;
-			}
+	/** The fade of {@link #seamFade} at corner (u, v), already clamped to the grid. */
+	private static float seamAt(float[] fade, int r, int innerRadius, int size, int u, int v) {
+		int i = u + v * size;
+		float f = fade[i];
+		if (f == f) {
+			return f;
 		}
 
-		return fade;
+		float outerWidth = Math.max(3.0F, r * 0.1F);
+		float innerWidth = Math.max(3.0F, innerRadius * 0.1F);
+		float d = (float) Math.hypot(u - r - 1, v - r - 1);
+		f = smooth((r - d) / outerWidth);
+		if (innerRadius > 0) {
+			f *= smooth((d - innerRadius) / innerWidth);
+		}
+
+		fade[i] = f;
+		return f;
 	}
 
 	private static float smooth(float t) {

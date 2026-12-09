@@ -329,6 +329,23 @@ final class CloudShadows implements AutoCloseable {
 	}
 
 	/**
+	 * The same over a shader pack's finished frame, at the start of the hand's pass: the world's depth
+	 * is still there and the level projection still bound, but the camera rotation has already been
+	 * taken off the model-view stack. The pack's own fog has been applied.
+	 */
+	void renderOverPack(RenderTarget target, Matrix4fc viewRotation, GpuBuffer terrainHeights) {
+		GpuTextureView depth = target.getDepthTextureView();
+		if (!this.drawPending || depth == null) {
+			return;
+		}
+
+		this.drawPending = false;
+		Vec3 camera = net.minecraft.client.Minecraft.getInstance().gameRenderer.mainCamera().position();
+		boolean zeroToOne = RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();
+		this.draw(target.getColorTextureView(), depth, camera, null, viewRotation, zeroToOne, 1.0F, false, terrainHeights);
+	}
+
+	/**
 	 * The same over another renderer's picture of the world (Distant Horizons' terrain, before it joins
 	 * the game's), with that renderer's depth and matrices. Its own fog has already been applied.
 	 *

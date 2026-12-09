@@ -3,7 +3,6 @@ package dev.nimbusclouds.client.cloud;
 import dev.nimbusclouds.client.climate.Aridity;
 import dev.nimbusclouds.client.terrain.TerrainContext;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.concurrent.ForkJoinPool;
 import java.util.stream.IntStream;
 
@@ -191,8 +190,7 @@ public final class CloudMesher {
 		int keys = 2 * GROUPS * span;
 		int[] starts = new int[keys + 1];
 		int[] key = new int[count];
-		byte[] sectors = sectorTable(r);
-		int side = 2 * r + 3;
+		byte[] sectors = sectorTable();
 		int disc2 = disc * disc;
 		for (int f = 0; f < count; f++) {
 			int o = f * BYTES_PER_FACE;
@@ -202,7 +200,7 @@ public final class CloudMesher {
 			int flags = faces[o + 5];
 			int dir = flags & 7;
 			int part = (flags & (APPEARING | VANISHING)) != 0 ? 1 : 0;
-			int sector = dx * dx + dz * dz < disc2 ? SECTORS : sectors[(dx + r + 1) + (dz + r + 1) * side];
+			int sector = dx * dx + dz * dz < disc2 ? SECTORS : sectors[sectorIndex(dx, dz)];
 			int coord = dir < 2 ? y : dir < 4 ? dz + r + 1 : dx + r + 1;
 			int k = ((part * (SECTORS + 1) + sector) * 6 + dir) * span + coord;
 			key[f] = k;
@@ -223,25 +221,33 @@ public final class CloudMesher {
 		return starts;
 	}
 
-	private static int cachedSectorRadius = -1;
-	private static byte[] cachedSectors = new byte[0];
+	/** Side of {@link #SECTOR_TABLE}: every column of the widest mesh, with its border. */
+	private static final int SECTOR_SIDE = 2 * MAX_RADIUS + 3;
+	/**
+	 * Sector of every column of the widest mesh, by angle around the centre: the sector only depends on
+	 * the column's offset, so meshes of every radius share it (see {@link #sectorIndex}).
+	 */
+	private static volatile byte @org.jspecify.annotations.Nullable [] sectorTable;
 
-	/** Sector of every column of a mesh of this radius (with its border), by angle around the centre. */
-	private static synchronized byte[] sectorTable(int radius) {
-		if (radius != cachedSectorRadius) {
-			int side = 2 * radius + 3;
-			byte[] table = new byte[side * side];
-			for (int z = 0; z < side; z++) {
-				for (int x = 0; x < side; x++) {
-					table[x + z * side] = (byte) sectorOf(x - radius - 1, z - radius - 1);
+	private static byte[] sectorTable() {
+		byte[] table = sectorTable;
+		if (table == null) {
+			table = new byte[SECTOR_SIDE * SECTOR_SIDE];
+			for (int z = 0; z < SECTOR_SIDE; z++) {
+				for (int x = 0; x < SECTOR_SIDE; x++) {
+					table[x + z * SECTOR_SIDE] = (byte) sectorOf(x - MAX_RADIUS - 1, z - MAX_RADIUS - 1);
 				}
 			}
 
-			cachedSectors = table;
-			cachedSectorRadius = radius;
+			sectorTable = table;
 		}
 
-		return cachedSectors;
+		return table;
+	}
+
+	/** Index of a column offset in {@link #sectorTable()}. */
+	private static int sectorIndex(int dx, int dz) {
+		return (dx + MAX_RADIUS + 1) + (dz + MAX_RADIUS + 1) * SECTOR_SIDE;
 	}
 
 	/** Sector of a column: SECTORS slices of the circle, counter-clockwise from -X. */
@@ -250,25 +256,39 @@ public final class CloudMesher {
 		return Math.min(SECTORS - 1, Math.max(0, (int) Math.floor(turn * SECTORS)));
 	}
 
-	/** Column offsets inside the circle, packed as (dx, dz) shorts, sorted by distance from the centre. */
+	/**
+	 * Column offsets inside the circle, packed as (dx, dz) shorts, sorted by distance from the centre;
+	 * columns at the same distance keep their row order. A counting sort on the squared distance: the
+	 * levels have different radii and take turns on the worker, so this is often worked out again.
+	 */
 	private static synchronized int[] ring(int radius) {
 		if (radius != cachedRingRadius) {
 			int r2 = radius * radius;
-			int[] cells = new int[(2 * radius + 1) * (2 * radius + 1)];
-			int n = 0;
+			int[] starts = new int[r2 + 2];
 			for (int dz = -radius; dz <= radius; dz++) {
 				for (int dx = -radius; dx <= radius; dx++) {
-					if (dx * dx + dz * dz <= r2) {
-						cells[n++] = (dx & 0xFFFF) | (dz << 16);
+					int d2 = dx * dx + dz * dz;
+					if (d2 <= r2) {
+						starts[d2 + 1]++;
 					}
 				}
 			}
 
-			cachedRing = Arrays.stream(cells, 0, n).boxed().sorted(Comparator.comparingInt(c -> {
-				int dx = (short) (c & 0xFFFF);
-				int dz = c >> 16;
-				return dx * dx + dz * dz;
-			})).mapToInt(Integer::intValue).toArray();
+			for (int d = 0; d <= r2; d++) {
+				starts[d + 1] += starts[d];
+			}
+
+			int[] cells = new int[starts[r2 + 1]];
+			for (int dz = -radius; dz <= radius; dz++) {
+				for (int dx = -radius; dx <= radius; dx++) {
+					int d2 = dx * dx + dz * dz;
+					if (d2 <= r2) {
+						cells[starts[d2]++] = (dx & 0xFFFF) | (dz << 16);
+					}
+				}
+			}
+
+			cachedRing = cells;
 			cachedRingRadius = radius;
 		}
 
