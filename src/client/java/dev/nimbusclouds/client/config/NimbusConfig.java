@@ -83,6 +83,11 @@ public final class NimbusConfig {
 	public boolean shaderPackClouds = true;
 	/** Visual only: sunlight (and moonlight) dims while a cloud passes in front of the sun. */
 	public boolean cloudShade = true;
+	/**
+	 * Visual only: the ground (and whatever stands on it) darkens under the low clouds and the giant
+	 * storms, along the light of the sun or moon, softer under thin clouds. Off with a shader pack.
+	 */
+	public boolean cloudShadows = true;
 	/** Giant cumulonimbus, up to about a kilometre tall with an anvil on top; more with storms and thunder. */
 	public boolean giantStorms = true;
 	/** Curtains of rain hanging under distant storms and showers. */

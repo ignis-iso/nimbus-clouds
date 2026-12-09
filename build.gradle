@@ -46,9 +46,13 @@ dependencies {
 	clientCompileOnly("maven.modrinth:iris:${project.iris_version}") { transitive = false }
 	clientCompileOnly("maven.modrinth:distanthorizons:${project.distanthorizons_version}") { transitive = false }
 
-	// Try the game with other rendering mods: ./gradlew runClient -Pcompat=sodium,iris,dh
+	// Try the game with other rendering mods: ./gradlew runClient -Pcompat=sodium,iris,dh (or voxy)
 	def compat = (project.findProperty("compat") ?: "").toString().split(",").collect { it.trim() }.findAll { !it.isEmpty() }
-	if (compat.contains("sodium") || compat.contains("iris")) {
+	if (compat.contains("voxy")) {
+		// Voxy 0.2.20 only runs on Sodium 0.9.2 exactly.
+		runtimeOnly "maven.modrinth:voxy:0.2.20-beta"
+		runtimeOnly "maven.modrinth:sodium:mc26.3-0.9.2-fabric"
+	} else if (compat.contains("sodium") || compat.contains("iris")) {
 		runtimeOnly "maven.modrinth:sodium:${project.sodium_version}"
 	}
 	if (compat.contains("iris")) {

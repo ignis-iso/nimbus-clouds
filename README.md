@@ -47,6 +47,11 @@ Mod de nuvens volumétricas para **Minecraft 26.3 e 26.4** com **Fabric** (um ja
   |---|---|
   | ![](docs/screenshots/far_clouds.png) | ![](docs/screenshots/far_clouds_off.png) |
 - **Sombra das nuvens na luz:** quando uma nuvem passa na frente do sol (ou da lua), a luz do céu escurece aos poucos, com borda suave. É só visual: o nível de luz do jogo (geração de mobs, plantas) não muda.
+- **Sombras das nuvens no chão:** o terreno, as construções e os mobs escurecem embaixo dos cúmulos e dos cumulonimbos gigantes. A sombra cai na direção da luz do sol (ou da lua, mais fraca): de manhã e à tarde ela fica deslocada da nuvem, e de cima das nuvens aparece ao lado das aberturas, não embaixo delas. Ela anda com as nuvens, tem borda suave e é mais clara sob nuvens finas; com chuva ou com o sol perto do horizonte ela some aos poucos. Cavernas e o interior das construções não mudam. Com Voxy ou Distant Horizons as sombras vão até o fim do terreno distante deles. Também é só visual, e fica desligada com shader pack.
+
+  | Sombras ligadas | Desligadas |
+  |---|---|
+  | ![](docs/screenshots/cloud_shadows.png) | ![](docs/screenshots/cloud_shadows_off.png) |
 - **Clima localizado:** com o tempo limpo, chove embaixo das células de tempestade e das torres mais altas, e só ali (chuva, respingos e som). Quando o servidor faz chover, chove em todo lugar como no vanilla. Em qualquer caso a chuva começa na base das nuvens: acima delas não chove, e o céu lá em cima fica limpo e ensolarado, com sol, lua e estrelas, mesmo durante uma tempestade. É tudo no cliente, então funciona em qualquer servidor e não muda o mundo (plantações, caldeirões, mobs).
 - **Chuva vista de longe:** embaixo das tempestades e dos cumulonimbos pendem cortinas de chuva cinzentas, com estrias, levemente inclinadas pelo vento. Elas ficam mais densas no meio da área de chuva e se desfazem aos poucos nas bordas (vista de baixo, a base da tempestade escurece num degradê, sem contorno), clareiam olhando na direção do sol e somem na névoa do horizonte junto com as nuvens. Perto do jogador quem assume é a chuva do próprio jogo.
 
@@ -76,13 +81,13 @@ O que segue foi testado no 26.3. No 26.4, por enquanto, só existe o Sodium; Iri
 Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 
 - **Sodium:** funciona sem ajustes.
-- **Iris:** sem shader pack, funciona normalmente. Com shader pack, o Nimbus desenha as nuvens **por cima da imagem pronta do pack**, escondidas atrás do terreno pela profundidade da cena. A chuva localizada e a sombra das nuvens continuam funcionando. As nuvens do Nimbus não recebem a iluminação do pack, e packs com nuvens próprias (a maioria dos packs volumétricos) as desenham junto: desligue as nuvens do pack nas opções dele, ou desligue "Nuvens do Nimbus com shader pack" para deixar só as do pack. Testado com Miniature 2.19 e MakeUp Ultra Fast 9.6b.
+- **Iris:** sem shader pack, funciona normalmente. Com shader pack, o Nimbus desenha as nuvens **por cima da imagem pronta do pack**, escondidas atrás do terreno pela profundidade da cena. A chuva localizada e a sombra das nuvens na luz do céu continuam funcionando; as sombras no chão ficam desligadas. As nuvens do Nimbus não recebem a iluminação do pack, e packs com nuvens próprias (a maioria dos packs volumétricos) as desenham junto: desligue as nuvens do pack nas opções dele, ou desligue "Nuvens do Nimbus com shader pack" para deixar só as do pack. Testado com Miniature 2.19 e MakeUp Ultra Fast 9.6b.
 
   | Miniature | MakeUp Ultra Fast (com as nuvens do próprio pack ligadas) |
   |---|---|
   | ![](docs/screenshots/shaderpack_miniature.png) | ![](docs/screenshots/shaderpack_makeup.png) |
-- **Distant Horizons:** o Nimbus impede que o DH desligue a opção "Nuvens" do jogo e desliga as nuvens do próprio DH enquanto estiver ativo, sem alterar a configuração salva do DH. As nuvens distantes acompanham a distância de renderização do DH. Se uma sessão anterior com o DH já tiver desligado a opção "Nuvens", ligue-a de novo nas opções de vídeo. Limitação conhecida: olhando de cima, o terreno distante do DH ainda aparece na frente das nuvens.
-- **Voxy:** funciona (testado com Voxy 0.2.20-beta e Sodium 0.9.2), e as nuvens distantes acompanham a distância de renderização dele. Hoje não existe combinação de versões de Voxy e Iris que funcione junta no 26.3.
+- **Distant Horizons:** o Nimbus impede que o DH desligue a opção "Nuvens" do jogo e desliga as nuvens do próprio DH enquanto estiver ativo, sem alterar a configuração salva do DH. As nuvens distantes acompanham a distância de renderização do DH. Se uma sessão anterior com o DH já tiver desligado a opção "Nuvens", ligue-a de novo nas opções de vídeo. As sombras das nuvens no chão também caem no terreno distante do DH. Limitação conhecida: olhando de cima, o terreno distante do DH ainda aparece na frente das nuvens.
+- **Voxy:** funciona (testado com Voxy 0.2.20-beta e Sodium 0.9.2), e as nuvens distantes e as sombras no chão acompanham a distância de renderização dele. Hoje não existe combinação de versões de Voxy e Iris que funcione junta no 26.3.
 
 ## Configuração
 
@@ -108,6 +113,7 @@ Detalhes e medições em [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md).
 | Opacidade | 100% | |
 | Células de tempestade / frequência | ligado / 35% | |
 | Nuvens escurecem a luz do sol | ligado | Sombra das nuvens na luz do céu (só visual) |
+| Sombras das nuvens no chão | ligado | Escurece o chão, as construções e os mobs embaixo das nuvens baixas, na direção da luz (só visual; desligada com shader pack) |
 | Chuva sob nuvens de chuva | ligado | Clima localizado (veja acima). Desligado, só a regra de não chover acima das nuvens continua |
 | Nuvens do Nimbus com shader pack | ligado | Desenhar as nuvens do Nimbus por cima do shader pack. Desligado, o pack cuida das nuvens |
 | Nuvens desviam do terreno | ligado | Subir sobre morros e se abrir em volta de picos e construções |
@@ -134,7 +140,7 @@ Para o teste automático, que abre o jogo, cria um mundo e tira screenshots das 
 ./gradlew runClientGameTest
 ```
 
-As imagens ficam em `build/run/clientGameTest/screenshots/`. O teste desliga a névoa do jogo para as capturas mostrarem só as nuvens. Com `NIMBUS_FOCUS=height` ele compara, do nível do mar, a base das nuvens em várias alturas mínimas. Com `NIMBUS_FOCUS=giants` ele mostra cada espécie de cumulonimbo (de lado, ao entardecer, de frente e por baixo da bigorna); com `NIMBUS_FOCUS=1` ele roda também as cenas da base dos cumulonimbos, do horizonte, de uma torre oca atravessando as nuvens e da mudança de forma.
+As imagens ficam em `build/run/clientGameTest/screenshots/`. O teste desliga a névoa do jogo para as capturas mostrarem só as nuvens. Com `NIMBUS_FOCUS=shadows` ele fotografa o chão sob as nuvens (meio-dia, tarde, noite, de cima das nuvens e com transparência melhorada), cada cena com as sombras ligadas e desligadas, e mede o tempo de GPU da passada; com `-Pcompat=voxy` ou `-Pcompat=dh` ele fotografa também as sombras no terreno distante deles. Com `NIMBUS_FOCUS=height` ele compara, do nível do mar, a base das nuvens em várias alturas mínimas. Com `NIMBUS_FOCUS=giants` ele mostra cada espécie de cumulonimbo (de lado, ao entardecer, de frente e por baixo da bigorna); com `NIMBUS_FOCUS=1` ele roda também as cenas da base dos cumulonimbos, do horizonte, de uma torre oca atravessando as nuvens e da mudança de forma.
 
 ## Como funciona
 
@@ -144,12 +150,13 @@ As imagens ficam em `build/run/clientGameTest/screenshots/`. O teste desliga a n
 - `WindField` define o vento local como um deslocamento limitado (parte rotacional para os redemoinhos, parte de gradiente para a convergência), e `FlowGrid` o amostra numa grade de 64 blocos. As nuvens são procuradas no ponto de onde o vento as trouxe, e a compressão do ar aumenta a cobertura. As velocidades vão no fim do buffer de faces, e o shader continua movendo cada coluna com o vento local entre uma reconstrução e outra. Detalhes em [docs/WIND_SIMULATION.md](docs/WIND_SIMULATION.md).
 - `TerrainHeightCache` guarda, na thread do cliente, a altura máxima de cada área de 4×4 blocos dos chunks que o cliente já carregou. Os chunks continuam na memória depois de descarregados, até cerca de 100 mil. A cada reconstrução sai uma cópia imutável (`TerrainGrid`), e a thread da malha calcula sobre ela dois campos: a altura suavizada em cones, que o deck de nuvens precisa vencer, e a distância até os picos mais altos que as nuvens conseguem subir. `CloudField` usa os dois para subir, cortar e abrir as colunas, ao longo de todo o caminho que cada coluna percorre com o vento até a próxima malha. Os shaders recebem também as alturas reais (sem suavização) num buffer atualizado algumas vezes por segundo (`TerrainCut`) e descartam o que fica abaixo delas.
 - `AridityMap` guarda, numa thread própria, quão seca é cada área de 64×64 blocos. A informação vem dos biomas dos chunks que o cliente carregou e, no single-player, também do gerador de biomas do servidor integrado, consultado do centro para fora. Cerca de uma vez por segundo ele publica uma cópia suavizada em volta da câmera (`AridityGrid`), e `CloudField` enfraquece as colunas que estão sobre terra seca.
+- `CloudShadows` faz as sombras no chão. Numa thread própria, algumas vezes por segundo, ele monta um mapa de 4 em 4 blocos num plano na base das nuvens, em volta da câmera: de cada ponto do plano sai um raio na direção do sol, que atravessa as camadas de voxels dos cúmulos e dos cumulonimbos (com o vento local de cada coluna, como no shader das nuvens) e perde cerca de 30% da luz a cada 4 blocos de nuvem. O mapa é suavizado e vai para a GPU num texel buffer. Depois do mundo opaco e antes de tudo que é translúcido (água, nuvens, chuva; com a transparência clássica, que desenha tudo numa passada só, a parte translúcida é adiada para depois da sombra), uma passada de tela cheia lê a profundidade de cada pixel, calcula onde ele está no mundo, segue a luz até o plano e multiplica a cor pelo que sobra dela. O mapa desliza com o vento entre uma montagem e outra. Com Voxy ou Distant Horizons um segundo mapa, mais grosso (16 blocos ou mais por texel) e montado também com os anéis de nuvens distantes, cobre o terreno deles. Como trabalha sobre a imagem pronta, vale para o terreno do vanilla, do Sodium e do Voxy (que escreve na profundidade do jogo), para os mobs e para os blocos com entidade; o Distant Horizons tem profundidade própria, então a mesma passada roda também sobre a imagem dele, logo antes de ele a copiar para a tela (`DistantHorizonsShadows`, pelo evento `DhApiBeforeApplyShaderRenderEvent`); as alturas do `TerrainCut` deixam de fora as cavernas e o que está sob um teto, e a névoa apaga a sombra junto com o resto.
 - O shader `volumetric_clouds.vsh` monta os cubos a partir desses bytes (lidos de 4 em 4) e combina a cor do céu, a luz do sol e o pôr do sol. Os pipelines reaproveitam os estágios OIT das nuvens vanilla.
 - As faces de cada malha são ordenadas por setor em volta do centro, direção e posição. A cada quadro só vão para a GPU os setores dentro do campo de visão e, em cada direção, só as faces voltadas para a câmera (as de baixo só quando estão acima dela, as voltadas para o norte só quando ela está ao norte delas, e assim por diante): cerca de um terço das faces.
 - Desempenho medido no teste: cerca de 730 mil faces e 140 ms por reconstrução da malha com céu parcialmente nublado, e cerca de 1 milhão de faces e 300 ms em tempestade, sempre fora da thread de renderização.
 
 ## Ainda não implementado
 
-- Sombras das nuvens no chão e feixes de luz (precisam mexer no shader de terreno).
+- Feixes de luz entre as nuvens.
 - Chuva local de verdade no servidor (encher caldeirões, apagar fogo): hoje o clima localizado é só visual.
 - Nuvens do Nimbus com a iluminação e a neblina do shader pack, e nuvens respeitando a profundidade do terreno distante do Distant Horizons (ver [docs/COMPATIBILIDADE.md](docs/COMPATIBILIDADE.md)).
