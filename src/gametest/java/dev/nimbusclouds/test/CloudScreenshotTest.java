@@ -27,6 +27,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			return;
 		}
 
+		// NIMBUS_FOCUS=fog: the volumetric fog over a swamp, a river and a desert (a normal world too).
+		if ("fog".equals(System.getenv("NIMBUS_FOCUS"))) {
+			fogShots(context);
+			return;
+		}
+
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getConnection().waitForChunksRender();
 			world.getServer().runCommand("gamerule advance_time false");
@@ -247,6 +253,140 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 
 			setConfig(context, "dryBiomes", 0.85);
 			setConfig(context, "coverage", 0.5);
+		}
+	}
+
+	// ---- Volumetric fog ----
+
+	/**
+	 * The volumetric fog in a normal world: a swamp and a river at dawn, at noon and at night, with the
+	 * fog on and off, a valley seen from above, and a desert at dawn, where there must be none.
+	 */
+	private static void fogShots(ClientGameTestContext context) {
+		try (TestSingleplayerContext world = context.worldBuilder()
+			.setUseConsistentSettings(false)
+			.adjustSettings(s -> {
+				s.setWorldType(s.getNormalPresetList().getFirst());
+				s.setSeed("nimbus-fog");
+				s.setAllowCommands(true);
+			})
+			.create()) {
+			world.getConnection().waitForChunksRender();
+			world.getServer().runCommand("gamerule advance_time false");
+			world.getServer().runCommand("gamemode spectator @a");
+			world.getServer().runCommand("weather clear");
+			context.runOnClient(mc -> mc.options.renderDistance().set(12));
+			setProfiling(context, true);
+			String[][] sites = {{"swamp", "swamp"}, {"river", "river"}, {"desert", "desert"}};
+			for (int s = 0; s < sites.length; s++) {
+				String biome = sites[s][1];
+				int[] at = world.getServer().computeOnServer(server -> {
+					net.minecraft.server.level.ServerLevel level = server.overworld();
+					var found = level.findClosestBiome3d(
+						b -> b.unwrapKey().map(k -> k.identifier().getPath().equals(biome)).orElse(false), net.minecraft.core.BlockPos.ZERO, 6400, 32, 64
+					);
+					return found == null ? null : new int[]{found.getFirst().getX(), found.getFirst().getZ()};
+				});
+				if (at == null) {
+					System.out.println("[nimbus-test] no " + biome + " near spawn");
+					continue;
+				}
+
+				String name = "g" + (s + 1) + "_" + sites[s][0];
+				int x = at[0];
+				int z = at[1];
+				// Load the place first, then stand 96 blocks west of it, a little above the ground, looking east.
+				world.getServer().runCommand("tp @a " + x + " 200 " + z);
+				context.waitTicks(100);
+				int ground = world.getServer().computeOnServer(server -> Math.max(
+					server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x - 96, z),
+					server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z)
+				));
+				System.out.printf("[nimbus-test] %s at %d,%d ground=%d%n", biome, x, z, ground);
+				String low = "tp @a " + (x - 96) + " " + (ground + 6) + " " + z + " -90 4";
+				String high = "tp @a " + (x - 160) + " " + (ground + 70) + " " + z + " -90 28";
+				boolean desert = "desert".equals(biome);
+				String[][] times = desert
+					? new String[][] {{"time set 0", "dawn"}, {"time set 6000", "noon"}}
+					: new String[][] {{"time set 0", "dawn"}, {"time set 2500", "morning"}, {"time set 6000", "noon"}, {"time set 18000", "night"}};
+				for (String[] time : times) {
+					fogShot(context, world, time[0], low, name + "_" + time[1]);
+					if (!"morning".equals(time[1])) {
+						setFlag(context, "volumetricFog", false);
+						fogShot(context, world, time[0], low, name + "_" + time[1] + "_off");
+						setFlag(context, "volumetricFog", true);
+					}
+				}
+
+				fogShot(context, world, "time set 0", high, name + "_dawn_above");
+				if (!desert) {
+					setFlag(context, "volumetricFog", false);
+					fogShot(context, world, "time set 0", high, name + "_dawn_above_off");
+					setFlag(context, "volumetricFog", true);
+				}
+			}
+
+			// A stone hut by the swamp with an open doorway: the fog drifts a little way in, never through the walls.
+			int[] hut = world.getServer().computeOnServer(server -> {
+				var found = server.overworld().findClosestBiome3d(
+					b -> b.is(net.minecraft.world.level.biome.Biomes.SWAMP), net.minecraft.core.BlockPos.ZERO, 6400, 32, 64
+				);
+				return found == null ? null : new int[]{found.getFirst().getX(), found.getFirst().getZ()};
+			});
+			if (hut != null) {
+				int hx = hut[0] - 70;
+				int hz = hut[1];
+				// Load the place first: the heightmap of an unloaded chunk says nothing.
+				world.getServer().runCommand("tp @a " + hx + " 200 " + hz);
+				context.waitTicks(100);
+				int hy = world.getServer().computeOnServer(server ->
+					server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, hx, hz));
+				world.getServer().runCommand("fill " + hx + " " + hy + " " + (hz - 5) + " " + (hx + 10) + " " + (hy + 6) + " " + (hz + 5) + " stone hollow");
+				world.getServer().runCommand("fill " + hx + " " + (hy + 1) + " " + (hz - 1) + " " + hx + " " + (hy + 3) + " " + (hz + 1) + " air");
+				fogShot(context, world, "time set 0", "tp @a " + (hx - 18) + " " + (hy + 3) + " " + hz + " -90 8", "g5_hut_door");
+				fogShot(context, world, "time set 0", "tp @a " + (hx + 8) + " " + (hy + 2) + " " + hz + " 90 0", "g5_hut_inside");
+				setFlag(context, "volumetricFog", false);
+				fogShot(context, world, "time set 0", "tp @a " + (hx + 8) + " " + (hy + 2) + " " + hz + " 90 0", "g5_hut_inside_off");
+				setFlag(context, "volumetricFog", true);
+			}
+
+			// Rain thickens the fog, even at noon.
+			world.getServer().runCommand("weather rain");
+			context.waitTicks(200);
+			int[] swamp = world.getServer().computeOnServer(server -> {
+				var found = server.overworld().findClosestBiome3d(
+					b -> b.is(net.minecraft.world.level.biome.Biomes.SWAMP), net.minecraft.core.BlockPos.ZERO, 6400, 32, 64
+				);
+				return found == null ? null : new int[]{found.getFirst().getX(), found.getFirst().getZ()};
+			});
+			if (swamp != null) {
+				int ground = world.getServer().computeOnServer(server ->
+					server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, swamp[0] - 96, swamp[1]));
+				fogShot(context, world, "time set 6000", "tp @a " + (swamp[0] - 96) + " " + (ground + 6) + " " + swamp[1] + " -90 4", "g4_swamp_noon_rain");
+			}
+
+			world.getServer().runCommand("weather clear");
+			setProfiling(context, false);
+		}
+	}
+
+	/** Like {@link #farShot}, at a given time, logging what the fog did and what it cost on the GPU. */
+	private static void fogShot(ClientGameTestContext context, TestSingleplayerContext world, String time, String tp, String name) {
+		world.getServer().runCommand(time);
+		world.getServer().runCommand(tp);
+		// Chunks, then the humidity map (1 s) and the fog map (3 s) catch up.
+		context.waitTicks(160);
+		context.takeScreenshot(name);
+		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " " + fogState() + " | " + rendererState()));
+	}
+
+	private static String fogState() {
+		try {
+			Class<?> c = Class.forName("dev.nimbusclouds.client.render.VolumetricFog");
+			Object instance = c.getField("INSTANCE").get(null);
+			return c.getMethod("debugState").invoke(instance) + " " + c.getMethod("timings").invoke(instance);
+		} catch (ReflectiveOperationException e) {
+			return "unavailable: " + e;
 		}
 	}
 

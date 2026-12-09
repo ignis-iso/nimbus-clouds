@@ -68,6 +68,9 @@ public final class NimbusConfigScreen extends Screen {
 		this.add(toggle("cloudShadows", c.cloudShadows, v -> c.cloudShadows = v));
 		this.add(toggle("localWeather", c.localWeather, v -> c.localWeather = v));
 		this.add(toggle("shaderPackClouds", c.shaderPackClouds, v -> c.shaderPackClouds = v));
+		// Volumetric fog.
+		this.add(toggle("volumetricFog", c.volumetricFog, v -> c.volumetricFog = v));
+		this.add(slider("fogIntensity", 0.0, 2.0, c.fogIntensity, v -> c.fogIntensity = Math.round(v * 20.0) / 20.0, NimbusConfigScreen::percent));
 
 		int bottom = this.height - 28;
 		this.layoutOptions(bottom - 4);

@@ -188,4 +188,38 @@ public final class TerrainHeightCache {
 			}
 		}
 	}
+
+	/** The highest block of the 4×4 cell at a world position, or {@link Integer#MIN_VALUE} where never seen. */
+	public int highestAt(double x, double z) {
+		int bx = (int) Math.floor(x);
+		int bz = (int) Math.floor(z);
+		Entry entry = this.chunks.get(ChunkPos.pack(bx >> 4, bz >> 4));
+		return entry == null ? Integer.MIN_VALUE : entry.cells()[((bx & 15) >> 2) + ((bz & 15) >> 2) * 4];
+	}
+
+	/**
+	 * Writes the mean height of every chunk (its sixteen cells' highest blocks) over a square of chunks,
+	 * NaN where never seen. One lookup per chunk, so it is cheap enough for the render thread: the fog
+	 * copies it now and then and smooths it on its own thread.
+	 *
+	 * @param out chunkSide × chunkSide values, x fastest
+	 */
+	public void copyChunkMeans(int chunkX, int chunkZ, int chunkSide, float[] out) {
+		for (int cj = 0; cj < chunkSide; cj++) {
+			for (int ci = 0; ci < chunkSide; ci++) {
+				Entry entry = this.chunks.get(ChunkPos.pack(chunkX + ci, chunkZ + cj));
+				float mean = Float.NaN;
+				if (entry != null) {
+					int sum = 0;
+					for (short h : entry.cells()) {
+						sum += h;
+					}
+
+					mean = sum / 16.0F;
+				}
+
+				out[ci + cj * chunkSide] = mean;
+			}
+		}
+	}
 }

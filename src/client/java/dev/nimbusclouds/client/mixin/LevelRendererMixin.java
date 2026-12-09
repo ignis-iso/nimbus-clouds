@@ -4,6 +4,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import dev.nimbusclouds.client.render.NimbusCloudRenderer;
+import dev.nimbusclouds.client.render.VolumetricFog;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -65,8 +66,19 @@ abstract class LevelRendererMixin {
 		}
 	}
 
+	/**
+	 * The end of the world's main pass: the shadows (if they were not drawn before the translucent
+	 * pass), the translucent world held back for them, then the volumetric fog, which must come after
+	 * everything translucent. One handler, so that order never depends on how mixins are applied.
+	 */
 	@Inject(method = "executeOutline", at = @At("HEAD"), require = 0)
-	private void nimbusclouds$shadowsAfterWorld(CallbackInfo ci) {
+	private void nimbusclouds$afterWorld(CallbackInfo ci) {
+		this.nimbusclouds$shadowsAfterWorld();
+		VolumetricFog.INSTANCE.render();
+	}
+
+	@Unique
+	private void nimbusclouds$shadowsAfterWorld() {
 		RenderTarget mainTarget = this.targets.main.get();
 		NimbusCloudRenderer.renderShadows(mainTarget);
 		ChunkSectionsToRender sections = this.nimbusclouds$heldSections;
