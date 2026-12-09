@@ -30,6 +30,7 @@ layout(location = 0) out float vertexDistance;
 layout(location = 1) out vec4 vertexColor;
 layout(location = 2) out float vertexFade;
 layout(location = 3) out vec3 relativePos;
+layout(location = 4) out float flashClear;
 
 // Unit-cube corners for each face, same packing trick as vanilla's cloud shader:
 // bit (dir * 4 + vertex) of each constant is that corner's coordinate.
@@ -170,6 +171,7 @@ vec3 aerialPerspective(vec3 color, float horizontal, float hazeEnd, float hazeMa
 }
 
 void main() {
+    flashClear = 1.0;
     int quadVertex = gl_VertexIndex % 4;
     int base = (gl_VertexIndex / 4) * 2;
     ivec4 head = texelFetch(CloudFaces, base);
@@ -314,25 +316,14 @@ void main() {
     // Vanilla's cloud colour darkens at dusk; the upper levels are still in sunlight then.
     vec3 dayLight = mix(CloudColor.rgb, max(CloudColor.rgb, vec3(0.9)), LayerStyle.y * clamp(SunsetColor.w * 1.5, 0.0, 1.0));
     color = clamp(color * dayLight, 0.0, 1.0);
-    // Lightning lights the cloud from within: a bright core around the flash in a wide, faint glow
-    // (the light scattering through the cloud, so every face of it alike).
-    float flash = 0.0;
-    for (int i = 0; i < 4; i++) {
-        if (Flashes[i].w > 0.0) {
-            vec3 d = pos - Flashes[i].xyz;
-            float r2 = dot(d, d);
-            float spread = 0.7 * exp(-r2 / (120.0 * 120.0)) + 0.3 * exp(-r2 / (420.0 * 420.0));
-            flash += Flashes[i].w * spread;
-        }
-    }
-    // Bluish white, brightening towards white without a hard edge where it would saturate.
-    color = vec3(1.0) - (vec3(1.0) - color) * exp(-vec3(0.80, 0.84, 1.0) * flash * 1.6);
     // Aerial perspective: far clouds turn bluish and sink into the colour of the horizon instead of
     // turning see-through. Giant storms stand out a little more from far away, as they do over the
     // plains on a summer evening.
     float hazeMax = LayerStyle.w > 3.5 ? 0.72 : 0.85;
     if (!fogOff) {
         color = aerialPerspective(color, horizontal, hazeEnd, hazeMax);
+        // Lightning (lit per pixel, in the fragment shader) fades into the haze like the cloud.
+        flashClear = 1.0 - hazeMax * max(0.75 * (1.0 - exp(-horizontal / 1600.0)), smoothstep(hazeEnd * 0.25, hazeEnd, horizontal));
     }
     #ifdef PACK_SKY
     color = mix(color, horizonColor, sunGlare);

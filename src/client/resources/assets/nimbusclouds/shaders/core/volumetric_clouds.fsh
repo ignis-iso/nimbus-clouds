@@ -7,6 +7,7 @@ layout(location = 0) in float vertexDistance;
 layout(location = 1) in vec4 vertexColor;
 layout(location = 2) in float vertexFade;
 layout(location = 3) in vec3 relativePos;
+layout(location = 4) in float flashClear;
 
 layout(std140) uniform CloudInfo {
     vec4 CloudColor;
@@ -52,6 +53,20 @@ void main() {
     }
 
     vec4 color = vertexColor;
+    // Lightning lights the cloud from within: a bright core around the flash in a wide, faint glow
+    // (the light scattering through the cloud, so every face of it alike). Per pixel: a big face lit
+    // per vertex would show its triangles.
+    float flash = 0.0;
+    for (int i = 0; i < 4; i++) {
+        if (Flashes[i].w > 0.0) {
+            vec3 d = relativePos - Flashes[i].xyz;
+            float r2 = dot(d, d);
+            float spread = 0.7 * exp(-r2 / (120.0 * 120.0)) + 0.3 * exp(-r2 / (420.0 * 420.0));
+            flash += Flashes[i].w * spread;
+        }
+    }
+    // Bluish white, brightening towards white without a hard edge where it would saturate.
+    color.rgb = vec3(1.0) - (vec3(1.0) - color.rgb) * exp(-vec3(0.80, 0.84, 1.0) * flash * flashClear * 1.6);
     color.a *= vertexFade;
 
     fragColor = color;
