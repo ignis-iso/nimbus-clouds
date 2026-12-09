@@ -22,6 +22,7 @@ layout(std140) uniform CloudInfo {
     vec4 TerrainCut;
     ivec4 StormGrid;
     vec4 Planet;
+    vec4 Flashes[4];
 };
 
 uniform isamplerBuffer CloudTerrain;

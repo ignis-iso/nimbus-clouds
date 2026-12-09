@@ -28,6 +28,8 @@ import dev.nimbusclouds.client.climate.AridityMap;
 import dev.nimbusclouds.client.terrain.TerrainContext;
 import dev.nimbusclouds.client.terrain.TerrainGrid;
 import dev.nimbusclouds.client.terrain.GroundMap;
+import dev.nimbusclouds.client.weather.Lightning;
+import dev.nimbusclouds.client.weather.WeatherTransition;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -75,7 +77,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	public static final NimbusCloudRenderer INSTANCE = new NimbusCloudRenderer();
 
 	private static final Logger LOGGER = LogUtils.getLogger();
-	private static final int UBO_SIZE = 12 * 16;
+	private static final int UBO_SIZE = (12 + Lightning.MAX_FLASHES) * 16;
 	/** How much the heaviest rain dims what is behind it, per block: about 150 blocks of visibility. */
 	private static final float RAIN_EXTINCTION = 0.007F;
 	/** What a build of one level produced. */
@@ -127,6 +129,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	private static final double MAX_SKY_SLOPE = 0.15;
 	/** Around the camera the clouds stay level out to this share of the horizon distance... */
 	private static final double SKY_FLAT = 0.3;
+	/** How much of the gaps an overcast sky closes: the low clouds' coverage at full overcast. */
+	private static final double OVERCAST_COVERAGE = 0.96;
+	/** How much an overcast sky dims the sunlight on the clouds, as a share of what rain does. */
+	private static final float OVERCAST_DIMMING = 0.7F;
 	/** ...then bend over this many times that flat radius into the straight slope (see {@link #skyDrop}). */
 	private static final double SKY_KNEE = 0.65;
 	/** Distant clouds never reach further than this, in blocks. */
@@ -366,12 +372,15 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		NimbusConfig config = NimbusConfig.get();
-		float rain = level.getRainLevel(partialTicks);
-		float thunder = level.getThunderLevel(partialTicks);
+		// The clouds run ahead of the rain and behind it (see WeatherTransition), and overcast spells cover the sky.
+		float rain = WeatherTransition.cloudRain(partialTicks);
+		float thunder = WeatherTransition.cloudThunder(partialTicks);
+		float overcast = WeatherTransition.overcast(partialTicks);
+		float calm = WeatherTransition.calm(partialTicks);
 		double seconds = (gameTime + (double) partialTicks) / 20.0;
 		double cloudBottom = Math.max(bottomY + config.heightOffset, config.minHeight > 0 ? config.minHeight : Double.NEGATIVE_INFINITY);
 		this.deckBottomY = cloudBottom;
-		LightState light = computeLight(minecraft, config.sunLighting, partialTicks, rain);
+		LightState light = computeLight(minecraft, config.sunLighting, partialTicks, Math.max(rain, OVERCAST_DIMMING * overcast));
 		// The shadows need the terrain heights too (to leave caves alone), even when the clouds ignore the terrain.
 		boolean shadowsOn = config.cloudShadows;
 		this.terrainCut.update(config.terrainInteraction || shadowsOn, cameraPos);
@@ -419,7 +428,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		for (Layer layer : this.layers) {
-			CloudShape shape = desiredShape(layer.kind, seed, config, rain, thunder, seconds, light);
+			CloudShape shape = desiredShape(layer.kind, seed, config, rain, thunder, overcast, calm, seconds, light);
 			int layerRadius = radiusBlocks;
 			int nearBlocks = radiusBlocks;
 			layer.vanillaRange = range * 16.0F;
@@ -462,7 +471,14 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		this.updateSkyShade(config, light, cameraPos, rain, shadowsOn);
-		this.prepareShadows(shadowsOn, config, config.sunLighting ? light : computeLight(minecraft, true, partialTicks, rain), cameraPos, cloudBottom, seconds);
+		// Lightning shows by how much it outshines the daylight: the clouds' own brightness stands for it.
+		Vector4f daylightColor = ARGB.vector4fFromARGB32(color);
+		float daylight = 0.3F * daylightColor.x() + 0.59F * daylightColor.y() + 0.11F * daylightColor.z();
+		this.flashUniform = Lightning.uniform(cameraPos, partialTicks, daylight, this::skyDrop);
+		this.prepareShadows(
+			shadowsOn, config, config.sunLighting ? light : computeLight(minecraft, true, partialTicks, Math.max(rain, OVERCAST_DIMMING * overcast)), cameraPos,
+			cloudBottom, seconds
+		);
 
 		float farthest = 0.0F;
 		for (Layer layer : this.layers) {
@@ -542,6 +558,50 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		return m != null && cell != null && m.column(cell[0], cell[1]) != 0L;
 	}
 
+	/**
+	 * The storm over this world column, if any, for lightning: {strength 0..1, bottom y, top y}. Storm
+	 * cells of the low clouds (near or far) and the giant cumulonimbus count; null elsewhere.
+	 */
+	public static float @Nullable [] stormAt(double worldX, double worldZ) {
+		if (!enabled()) {
+			return null;
+		}
+
+		NimbusCloudRenderer self = INSTANCE;
+		for (Layer layer : self.layers) {
+			boolean giant = layer.kind == CloudKind.CUMULONIMBUS;
+			if (!giant && layer.kind != CloudKind.CUMULUS) {
+				continue;
+			}
+
+			CloudMesher.Mesh m = layer.mesh;
+			int[] cell = layer.cellAt(worldX, worldZ);
+			if (m == null || cell == null) {
+				continue;
+			}
+
+			long column = m.column(cell[0], cell[1]);
+			if (column == 0L) {
+				continue;
+			}
+
+			double base = self.deckBottomY + layer.kind.altitude;
+			float bottom = (float) (base + Long.numberOfTrailingZeros(column) * m.shape().cellHeight());
+			float top = (float) (base + (64 - Long.numberOfLeadingZeros(column)) * m.shape().cellHeight());
+			if (giant) {
+				// The tower (reaching down to the base) more than the anvil alone.
+				return new float[]{(column & 3L) != 0L ? 1.0F : 0.5F, bottom, top};
+			}
+
+			int storm = m.storm(cell[0], cell[1]);
+			if (storm > 0) {
+				return new float[]{Math.min(1.0F, 0.25F + 0.25F * storm), bottom, top};
+			}
+		}
+
+		return null;
+	}
+
 	/** World height of the base of the low clouds, or NaN when Nimbus draws none. */
 	public static double deckBottomY() {
 		return enabled() ? INSTANCE.deckBottomY : Double.NaN;
@@ -602,6 +662,9 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	}
 
 	/** How far the sky has sunk this many blocks out from the camera (same as skyDrop in the shaders). */
+	/** The lightning for the clouds' shader (see Lightning#uniform). */
+	private float[] flashUniform = new float[Lightning.MAX_FLASHES * 4];
+
 	private double skyDrop(double distance) {
 		return this.skySlope * ramp(distance - this.skyFlat, this.skyFlat * SKY_KNEE);
 	}
@@ -775,7 +838,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 	/** @return the shape for this level now, or null when the level is switched off */
 	private static @Nullable CloudShape desiredShape(
-		CloudKind kind, long seed, NimbusConfig config, float rain, float thunder, double seconds, LightState light
+		CloudKind kind, long seed, NimbusConfig config, float rain, float thunder, float overcast, float calm, double seconds, LightState light
 	) {
 		double coverage;
 		double stormThreshold = 1.01;
@@ -783,9 +846,11 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		int layers;
 		switch (kind) {
 			case CUMULUS -> {
-				coverage = Math.min(1.0, config.coverage + rain * 0.25 + thunder * 0.15);
+				// An overcast sky closes up the gaps between the clouds; rain thickens them further.
+				coverage = Math.min(1.0, Math.max(config.coverage + rain * 0.25 + thunder * 0.15, lerp(overcast, config.coverage, OVERCAST_COVERAGE)));
 				if (config.storms) {
-					double frequency = Math.min(1.0, config.stormFrequency + thunder * 0.4);
+					// The stable air of a dry overcast spell grows no storm cells.
+					double frequency = Math.min(1.0, config.stormFrequency + thunder * 0.4) * (1.0 - calm);
 					if (frequency > 0.0) {
 						stormThreshold = Math.round((1.0 - frequency * 0.42) * 50.0) / 50.0;
 					}
@@ -796,12 +861,12 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			}
 			case ALTOCUMULUS -> {
 				// Rain comes with a grey altostratus sheet above the low clouds.
-				coverage = config.midClouds <= 0.0 ? 0.0 : Math.min(1.0, config.midClouds + rain * 0.45);
+				coverage = config.midClouds <= 0.0 ? 0.0 : Math.min(1.0, config.midClouds + Math.max(rain * 0.45, overcast * 0.4));
 				thickness = kind.fixedLayers * config.cellHeight;
 				layers = kind.fixedLayers;
 			}
 			case CIRRUS -> {
-				coverage = config.highClouds * (1.0 - rain * 0.4);
+				coverage = config.highClouds * (1.0 - Math.max(rain * 0.4, overcast * 0.5));
 				thickness = config.cellHeight;
 				layers = kind.fixedLayers;
 			}
@@ -820,7 +885,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		// Chance of a giant cumulonimbus per cell of its grid: storms and thunder make them common.
 		double giants = 0.0;
 		if (config.giantStorms && (kind == CloudKind.CUMULUS || kind == CloudKind.CUMULONIMBUS)) {
-			giants = Math.round(Math.min(1.0, 0.15 + 0.8 * config.stormFrequency + rain * 0.15 + thunder * 0.5) * 20.0) / 20.0;
+			giants = Math.round(Math.min(1.0, 0.15 + 0.8 * config.stormFrequency + rain * 0.15 + thunder * 0.5) * (1.0 - calm) * 20.0) / 20.0;
 		}
 
 		if (coverage <= 0.0) {
@@ -1216,7 +1281,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 
 			float[] terrain = NimbusCloudRenderer.this.terrainUniform;
 			try (GpuBufferSlice.MappedView view = this.ubo.currentBuffer().map(false, true)) {
-				Std140Builder.intoBuffer(view.data())
+				Std140Builder info = Std140Builder.intoBuffer(view.data());
+				info
 					.putVec4(cloudColor)
 					.putVec4(
 						(float) (current.centerX() * (double) shape.cellWidth() - cloudSpaceX),
@@ -1239,6 +1305,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 					.putVec4(terrain[0], terrain[1], terrain[2], terrain[3])
 					.putIVec4(current.stormOffset(), current.stormSide(), current.settleOffset(), 0)
 					.putVec4(NimbusCloudRenderer.this.skySlope, current.centerX(), current.centerZ(), NimbusCloudRenderer.this.skyFlat);
+				float[] flashes = NimbusCloudRenderer.this.flashUniform;
+				for (int f = 0; f < Lightning.MAX_FLASHES; f++) {
+					info.putVec4(flashes[f * 4], flashes[f * 4 + 1], flashes[f * 4 + 2], flashes[f * 4 + 3]);
+				}
 			}
 		}
 
@@ -1539,6 +1609,10 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		);
 	}
 
+	private static double lerp(double t, double a, double b) {
+		return a + (b - a) * t;
+	}
+
 	private static float smoothstep(float edge0, float edge1, float x) {
 		float t = Math.max(0.0F, Math.min(1.0F, (x - edge0) / (edge1 - edge0)));
 		return t * t * (3.0F - 2.0F * t);
@@ -1673,6 +1747,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			+ " " + AridityMap.INSTANCE.grid().describe() + (m != null && m.aridity() != null ? " meshDry" : "")
 			+ " " + GroundMap.INSTANCE.grid().describe() + " farView=" + FarViewCompat.renderDistanceBlocks()
 			+ String.format(Locale.ROOT, " skySlope=%.4f skyFlat=%.0f", this.skySlope, this.skyFlat)
+			+ " " + WeatherTransition.describe() + " " + Lightning.describe() + " " + dev.nimbusclouds.client.weather.DistantRainSound.describe()
 			+ " buildMs=" + low.lastBuildMillis + " shadows=" + this.shadows.describe() + " lastPrepare=" + this.lastPrepareInfo;
 	}
 

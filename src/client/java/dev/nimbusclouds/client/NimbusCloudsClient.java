@@ -32,6 +32,11 @@ public final class NimbusCloudsClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(AridityMap.INSTANCE::onEndTick);
 		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> DistantHorizonsCompat.update(NimbusCloudRenderer.enabled()));
 		ClientTickEvents.END_CLIENT_TICK.register(LocalWeather::tick);
+		// The weather changes at its own pace on screen (see WeatherTransition).
+		ClientTickEvents.END_CLIENT_TICK.register(dev.nimbusclouds.client.weather.WeatherTransition::tick);
+		// Lightning inside the clouds, and thunder at the speed of sound (see Lightning).
+		ClientTickEvents.END_CLIENT_TICK.register(dev.nimbusclouds.client.weather.Lightning::tick);
+		ClientTickEvents.END_CLIENT_TICK.register(dev.nimbusclouds.client.weather.DistantRainSound::tick);
 		// Cloud shadows on Distant Horizons' terrain, which the game's depth never sees. The class is only
 		// touched with DH installed: loading it checks DH's types.
 		if (DistantHorizonsCompat.loaded()) {

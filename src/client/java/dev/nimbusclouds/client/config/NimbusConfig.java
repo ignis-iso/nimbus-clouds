@@ -82,6 +82,19 @@ public final class NimbusConfig {
 	 */
 	public boolean rainLevels = true;
 	/**
+	 * The weather changes slowly on screen: the clouds thicken before the rain starts and break up
+	 * after it stops, and the rain fades in and out. Off: as the server sends it (five seconds).
+	 */
+	public boolean smoothWeather = true;
+	/** Share of the time with an overcast (grey, fully clouded) sky that does not rain, 0..1. */
+	public double overcastDays = 0.25;
+	/** Lightning inside storm clouds, lighting them up from within (from a distance, at night most of all). */
+	public boolean lightning = true;
+	/** Thunder arrives after the flash, by its distance (about 3 seconds per kilometre), and fades with it. */
+	public boolean thunderDelay = true;
+	/** The sound of rain falling nearby, but not on you, from where it falls. */
+	public boolean distantRainSound = true;
+	/**
 	 * With an Iris shader pack: draw Nimbus clouds over the pack's picture (true), or step aside and
 	 * leave the clouds to the pack (false).
 	 */
