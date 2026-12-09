@@ -61,6 +61,24 @@ dependencies {
 	if (compat.contains("dh")) {
 		runtimeOnly "maven.modrinth:distanthorizons:${project.distanthorizons_version}"
 	}
+	if (compat.contains("srtg")) {
+		// Sprez's Realistic Terrain Generator (with Sprez's Far View inside) has no public Maven: point
+		// -Psrtg=<path> at a copy of its Fabric jar. It is only put on the runtime classpath.
+		runtimeOnly files(project.property("srtg").toString())
+	}
+}
+
+// With SRTG, start the tests with Far View on and its first-run question already answered.
+def farViewTestConfig = (project.findProperty("compat") ?: "").toString().contains("srtg")
+	? file("build/run/clientGameTest/config/sprezfarview.json")
+	: null
+tasks.matching { it.name == "runClientGameTest" }.configureEach {
+	doFirst {
+		if (farViewTestConfig != null) {
+			farViewTestConfig.parentFile.mkdirs()
+			farViewTestConfig.text = '{"enabled": true, "preset": "HIGH", "distanceChunks": 1024, "shadows": true, "asked": true}'
+		}
+	}
 }
 
 processResources {

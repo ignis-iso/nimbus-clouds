@@ -33,6 +33,19 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			return;
 		}
 
+		// NIMBUS_FOCUS=userworld: a copy of a real save (NIMBUS_USER_WORLD, its folder; the original is never
+		// touched) seen from NIMBUS_USER_POS="x y z yaw pitch", now and as before the ground map.
+		if ("userworld".equals(System.getenv("NIMBUS_FOCUS"))) {
+			userWorldShots(context);
+			return;
+		}
+
+		// NIMBUS_FOCUS=mountains: clouds among tall mountains and over far terrain (run with -Pcompat=srtg).
+		if ("mountains".equals(System.getenv("NIMBUS_FOCUS"))) {
+			mountainShots(context);
+			return;
+		}
+
 		// NIMBUS_FOCUS=readme: views of a normal world for the README, from a few places to pick from.
 		if ("readme".equals(System.getenv("NIMBUS_FOCUS"))) {
 			readmeShots(context);
@@ -435,6 +448,178 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			setConfig(context, "coverage", 0.5);
 			setProfiling(context, false);
 		}
+	}
+
+	private static void mountainShots(ClientGameTestContext context) {
+		try (TestSingleplayerContext world = context.worldBuilder()
+			.setUseConsistentSettings(false)
+			.adjustSettings(s -> {
+				// Sprez's Realistic Terrain Generator when it is installed (-Pcompat=srtg), otherwise amplified.
+				var presets = new java.util.ArrayList<>(s.getNormalPresetList());
+				presets.addAll(s.getAltPresetList());
+				var preset = presets.stream()
+					.filter(p -> p.preset() != null && p.preset().unwrapKey().map(k -> k.identifier().getNamespace().equals("terraintool")).orElse(false))
+					.findFirst()
+					.or(() -> presets.stream().filter(p -> p.isAmplified()).findFirst())
+					.orElse(s.getNormalPresetList().getFirst());
+				System.out.println("[nimbus-test] world preset " + (preset.preset() == null ? "?" : preset.preset().unwrapKey().map(Object::toString).orElse("?")));
+				s.setWorldType(preset);
+				s.setSeed("nimbus-mountains");
+				s.setAllowCommands(true);
+			})
+			.create()) {
+			world.getConnection().waitForChunksRender();
+			world.getServer().runCommand("gamerule advance_time false");
+			world.getServer().runCommand("gamerule send_command_feedback false");
+			world.getServer().runCommand("gamemode spectator @a");
+			world.getServer().runCommand("weather clear");
+			context.runOnClient(mc -> mc.options.renderDistance().set(16));
+			setProfiling(context, true);
+
+			// Let the ground map fill in (from Far View with SRTG, or the generator), then pick from it the
+			// highest ground where it rains (dry land has hardly any clouds) and a slope 1 to 2 km from it,
+			// about 250 blocks lower, to look from.
+			setInt(context, "farDistance", 16384);
+			// Clouds everywhere, even over the dry land where the tallest mountains often are.
+			setConfig(context, "dryBiomes", 0.0);
+			context.waitTicks(1200);
+			int[] spot = world.getServer().computeOnServer(server -> {
+				var level = server.overworld();
+				Object grid;
+				try {
+					Class<?> map = Class.forName("dev.nimbusclouds.client.terrain.GroundMap");
+					grid = map.getMethod("grid").invoke(map.getField("INSTANCE").get(null));
+				} catch (ReflectiveOperationException e) {
+					throw new RuntimeException(e);
+				}
+
+				var ground = (dev.nimbusclouds.client.terrain.GroundMap.Grid) grid;
+				java.util.function.IntBinaryOperator height = (x, z) -> (int) ground.at(x, z);
+				int bestX = 0, bestZ = 0, best = Integer.MIN_VALUE;
+				for (int z = -15000; z <= 15000; z += 128) {
+					for (int x = -15000; x <= 15000; x += 128) {
+						int h = height.applyAsInt(x, z);
+						if (h > best) {
+							best = h;
+							bestX = x;
+							bestZ = z;
+						}
+					}
+				}
+
+				int lowX = bestX + 1500, lowZ = bestZ, low = Integer.MIN_VALUE;
+				int target = best - 250;
+				for (int a = 0; a < 48; a++) {
+					for (int r = 1000; r <= 2000; r += 250) {
+						int x = bestX + (int) Math.round(Math.cos(a * Math.PI / 24.0) * r);
+						int z = bestZ + (int) Math.round(Math.sin(a * Math.PI / 24.0) * r);
+						int h = height.applyAsInt(x, z);
+						if (low == Integer.MIN_VALUE || Math.abs(h - target) < Math.abs(low - target)) {
+							low = h;
+							lowX = x;
+							lowZ = z;
+						}
+					}
+				}
+
+				return new int[]{bestX, bestZ, best, lowX, lowZ, low};
+			});
+			System.out.println("[nimbus-test] peak " + spot[0] + "," + spot[1] + " y=" + spot[2] + "; valley " + spot[3] + "," + spot[4] + " y=" + spot[5]);
+			// Looking from the valley towards the peak (Minecraft yaw: 0 is +z, 90 is -x).
+			float yaw = (float) Math.toDegrees(Math.atan2(-(spot[0] - spot[3]), spot[1] - spot[4]));
+			String valley = groundTp(context, world, spot[3], spot[4], 30, " " + yaw + " -8");
+			String away = groundTp(context, world, spot[3], spot[4], 30, " " + (yaw + 180.0F) + " -4");
+			String summit = groundTp(context, world, spot[0], spot[1], 40, " " + (yaw + 180.0F) + " 8");
+			// From halfway up, across the range towards the far land.
+			String side = groundTp(context, world, (spot[0] + spot[3]) / 2, (spot[1] + spot[4]) / 2, 30, " " + (yaw + 90.0F) + " -3");
+
+			String[][] configs = {{"_user", "448"}, {"_default", "0"}};
+			for (String[] config : configs) {
+				setInt(context, "minHeight", Integer.parseInt(config[1]));
+				setInt(context, "farDistance", 16384);
+				// Each view now and as before the ground map, to compare.
+				for (boolean before : new boolean[]{false, true}) {
+					context.runOnClient(mc -> dev.nimbusclouds.client.terrain.GroundMap.disabledForTests = before);
+					String tag = config[0] + (before ? "_before" : "");
+					mountainShot(context, world, valley, "m1_valley" + tag);
+					mountainShot(context, world, away, "m2_away" + tag);
+					mountainShot(context, world, summit, "m3_summit" + tag);
+					mountainShot(context, world, side, "m4_side" + tag);
+				}
+
+				context.runOnClient(mc -> dev.nimbusclouds.client.terrain.GroundMap.disabledForTests = false);
+			}
+		}
+	}
+
+	private static void userWorldShots(ClientGameTestContext context) {
+		// The test run clears its saves folder on start, so copy the world (NIMBUS_USER_WORLD) only now.
+		context.runOnClient(mc -> {
+			java.nio.file.Path from = java.nio.file.Path.of(System.getenv("NIMBUS_USER_WORLD"));
+			java.nio.file.Path to = mc.gameDirectory.toPath().resolve("saves").resolve("nimbus-user-world");
+			try (var files = java.nio.file.Files.walk(from)) {
+				for (java.nio.file.Path file : (Iterable<java.nio.file.Path>) files::iterator) {
+					String rel = from.relativize(file).toString();
+					if (rel.equals("session.lock") || rel.startsWith("voxy")) {
+						continue;
+					}
+
+					java.nio.file.Path target = to.resolve(rel);
+					if (java.nio.file.Files.isDirectory(file)) {
+						java.nio.file.Files.createDirectories(target);
+					} else {
+						java.nio.file.Files.copy(file, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+					}
+				}
+			} catch (java.io.IOException e) {
+				throw new java.io.UncheckedIOException(e);
+			}
+		});
+		context.runOnClient(mc -> mc.createWorldOpenFlows().openWorld("nimbus-user-world", () -> System.out.println("[nimbus-test] opening the world was cancelled")));
+		// A world with experimental settings asks first: go on without a backup (this is only a copy).
+		context.waitFor(mc -> mc.level != null || mc.gui.screen() instanceof net.minecraft.client.gui.screens.BackupConfirmScreen, 20 * 60);
+		if (context.computeOnClient(mc -> mc.gui.screen() instanceof net.minecraft.client.gui.screens.BackupConfirmScreen)) {
+			context.clickScreenButton("selectWorld.backupJoinSkipButton");
+		}
+
+		context.waitFor(mc -> mc.level != null && mc.player != null && mc.gui.screen() == null, 20 * 120);
+		context.waitTicks(200);
+		String[] pos = System.getenv().getOrDefault("NIMBUS_USER_POS", "0 200 0 0 0").split(" ");
+		java.util.function.Consumer<String> command = c -> context.runOnClient(mc -> {
+			var server = mc.getSingleplayerServer();
+			server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), c));
+		});
+		command.accept("gamerule advance_time false");
+		command.accept("gamerule send_command_feedback false");
+		command.accept("weather clear");
+		command.accept("time set 6000");
+		command.accept("gamemode spectator @a");
+		setProfiling(context, true);
+		float yaw = Float.parseFloat(pos[3]);
+		String[] looks = {"u1_view", "u2_right", "u3_back", "u4_left"};
+		for (boolean before : new boolean[]{false, true}) {
+			context.runOnClient(mc -> dev.nimbusclouds.client.terrain.GroundMap.disabledForTests = before);
+			for (int k = 0; k < looks.length; k++) {
+				command.accept("tp @a " + pos[0] + " " + pos[1] + " " + pos[2] + " " + (yaw + 90.0F * k) + " " + pos[4]);
+				context.waitTicks(k == 0 ? 900 : 300);
+				String name = looks[k] + (before ? "_before" : "");
+				context.takeScreenshot(name);
+				context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " cam=" + mc.player.position() + " " + rendererState()));
+			}
+		}
+
+		context.runOnClient(mc -> dev.nimbusclouds.client.terrain.GroundMap.disabledForTests = false);
+		context.runOnClient(mc -> mc.disconnectWithSavingScreen());
+		context.waitFor(mc -> mc.level == null, 20 * 60);
+	}
+
+	private static void mountainShot(ClientGameTestContext context, TestSingleplayerContext world, String tp, String name) {
+		world.getServer().runCommand("time set 6000");
+		world.getServer().runCommand(tp);
+		// Far View fills the far land in over a while after each move.
+		context.waitTicks(400);
+		context.takeScreenshot(name);
+		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " cam=" + mc.player.position() + " " + rendererState()));
 	}
 
 	private static int[] findBiome(TestSingleplayerContext world, String biome) {

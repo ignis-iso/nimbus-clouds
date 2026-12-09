@@ -4,11 +4,12 @@ import java.util.Arrays;
 
 /**
  * Immutable snapshot of terrain heights around one cloud mesh, in world coordinates: the highest
- * block of every 4×4-block cell. Built on the client thread, read by the mesher threads.
+ * block of every cell (4×4 blocks for the detailed clouds; coarser for the distant ones, see
+ * {@link #coarse}). Built on the client thread, read by the mesher threads.
  *
  * <p>Two scales are derived from it, because clouds react to them differently:
  * <ul>
- *   <li>the <b>massif</b>: chunk averages smoothed over 3×3 chunks. Only mountains and big hills
+ *   <li>the <b>massif</b>: averages over 4×4 cells (a chunk, at the finest scale) smoothed over 3×3 of them. Only mountains and big hills
  *   register here; the cloud deck climbs over them, caps them and parts around their peaks;</li>
  *   <li>the <b>carve</b> heights: the fine cells grown by one cell. Clouds only ever lose voxels
  *   to them (trees, houses, towers), they never grow or rise because of them.</li>
@@ -19,16 +20,16 @@ public final class TerrainGrid {
 	public static final float UNKNOWN = -4096.0F;
 	public static final TerrainGrid EMPTY = new TerrainGrid(0, 0, 0, new float[0]);
 	static final int CELLS_PER_CHUNK = 4;
-	/** Size of a cell, in blocks. */
-	private static final float CELL = 16.0F / CELLS_PER_CHUNK;
-	/** The massif and lift fields use whole chunks. */
-	private static final float CHUNK = 16.0F;
 	/** How fast the smoothed height falls off away from a hill, in blocks per block. */
 	private static final float LIFT_SLOPE = 0.8F;
 
 	private final int originX;
 	private final int originZ;
 	private final int side;
+	/** Size of a cell, in blocks. */
+	private final float cell;
+	/** The massif and lift fields use blocks of 4×4 cells (whole chunks at the finest scale). */
+	private final float chunk;
 	private final float[] heights;
 	private volatile float[] carve = new float[0];
 	private volatile float[] massif = new float[0];
@@ -36,10 +37,27 @@ public final class TerrainGrid {
 	private volatile float[] lift = new float[0];
 
 	TerrainGrid(int originX, int originZ, int side, float[] heights) {
+		this(originX, originZ, side, 4, heights);
+	}
+
+	private TerrainGrid(int originX, int originZ, int side, int cellBlocks, float[] heights) {
 		this.originX = originX;
 		this.originZ = originZ;
 		this.side = side;
+		this.cell = cellBlocks;
+		this.chunk = cellBlocks * CELLS_PER_CHUNK;
 		this.heights = heights;
+	}
+
+	/**
+	 * A grid of bigger cells, for the distant clouds: their voxels are wide, and the land they cover
+	 * is too big for 4-block cells.
+	 *
+	 * @param side cells per side, a multiple of 4
+	 * @param heights highest block of each cell, x fastest, {@link #UNKNOWN} where nothing is known
+	 */
+	public static TerrainGrid coarse(int originX, int originZ, int side, int cellBlocks, float[] heights) {
+		return new TerrainGrid(originX, originZ, side, cellBlocks, heights);
 	}
 
 	/**
@@ -113,7 +131,7 @@ public final class TerrainGrid {
 			lift[k] = Math.min(ceiling, massif[k]);
 		}
 
-		float straight = LIFT_SLOPE * CHUNK;
+		float straight = LIFT_SLOPE * this.chunk;
 		float diagonal = straight * 1.4142F;
 		int s = chunks;
 		for (int j = 0; j < s; j++) {
@@ -161,17 +179,17 @@ public final class TerrainGrid {
 
 	/** Highest block near this point, grown by one cell: clouds keep clear of it. */
 	public float carveHeight(double worldX, double worldZ) {
-		return bilinear(this.carve, this.side, CELL, this.originX, this.originZ, worldX, worldZ);
+		return bilinear(this.carve, this.side, this.cell, this.originX, this.originZ, worldX, worldZ);
 	}
 
 	/** Large-scale terrain (mountains, big hills), without buildings or trees. */
 	public float massifHeight(double worldX, double worldZ) {
-		return bilinear(this.massif, this.side / CELLS_PER_CHUNK, CHUNK, this.originX, this.originZ, worldX, worldZ);
+		return bilinear(this.massif, this.side / CELLS_PER_CHUNK, this.chunk, this.originX, this.originZ, worldX, worldZ);
 	}
 
 	/** Massif spread outwards: the height the cloud deck should clear. */
 	public float liftHeight(double worldX, double worldZ) {
-		return bilinear(this.lift, this.side / CELLS_PER_CHUNK, CHUNK, this.originX, this.originZ, worldX, worldZ);
+		return bilinear(this.lift, this.side / CELLS_PER_CHUNK, this.chunk, this.originX, this.originZ, worldX, worldZ);
 	}
 
 	private static float bilinear(float[] values, int side, float cell, int originX, int originZ, double worldX, double worldZ) {
@@ -207,8 +225,8 @@ public final class TerrainGrid {
 		float[] dist = new float[n];
 		boolean any = false;
 		for (int k = 0; k < n; k++) {
-			double x = this.originX + (k % this.side + 0.5) * CELL;
-			double z = this.originZ + (k / this.side + 0.5) * CELL;
+			double x = this.originX + (k % this.side + 0.5) * this.cell;
+			double z = this.originZ + (k / this.side + 0.5) * this.cell;
 			boolean blocked = this.massifHeight(x, z) > level;
 			dist[k] = blocked ? 0.0F : far;
 			any |= blocked;
@@ -219,8 +237,8 @@ public final class TerrainGrid {
 		}
 
 		// Two-pass chamfer distance transform, in blocks.
-		float straight = CELL;
-		float diagonal = CELL * 1.4142F;
+		float straight = this.cell;
+		float diagonal = this.cell * 1.4142F;
 		int s = this.side;
 		for (int j = 0; j < s; j++) {
 			for (int i = 0; i < s; i++) {
@@ -244,16 +262,16 @@ public final class TerrainGrid {
 
 		// A blocked cell's own centre is 0; its edge is half a cell out.
 		for (int k = 0; k < n; k++) {
-			dist[k] -= CELL * 0.5F;
+			dist[k] -= this.cell * 0.5F;
 		}
 
 		return new Obstacles(dist);
 	}
 
 	public final class Obstacles {
-		/** Gradient step: a few cells, so the away-from-peak direction is smooth. */
-		private static final double STEP = CELL * 2.0;
 		private final float[] distance;
+		/** Gradient step: a few cells, so the away-from-peak direction is smooth. */
+		private final double step = TerrainGrid.this.cell * 2.0;
 
 		private Obstacles(float[] distance) {
 			this.distance = distance;
@@ -261,7 +279,7 @@ public final class TerrainGrid {
 
 		private float at(double worldX, double worldZ) {
 			TerrainGrid grid = TerrainGrid.this;
-			return bilinear(this.distance, grid.side, CELL, grid.originX, grid.originZ, worldX, worldZ);
+			return bilinear(this.distance, grid.side, grid.cell, grid.originX, grid.originZ, worldX, worldZ);
 		}
 
 		/** Distance to the nearest peak, in blocks (negative inside); very large where unknown or far. */
@@ -282,8 +300,8 @@ public final class TerrainGrid {
 				return;
 			}
 
-			double gx = this.at(worldX + STEP, worldZ) - this.at(worldX - STEP, worldZ);
-			double gz = this.at(worldX, worldZ + STEP) - this.at(worldX, worldZ - STEP);
+			double gx = this.at(worldX + this.step, worldZ) - this.at(worldX - this.step, worldZ);
+			double gz = this.at(worldX, worldZ + this.step) - this.at(worldX, worldZ - this.step);
 			double len = Math.sqrt(gx * gx + gz * gz);
 			boolean valid = len > 1.0E-6 && Math.abs(gx) < 1.0E5 && Math.abs(gz) < 1.0E5;
 			out[at] = d;
