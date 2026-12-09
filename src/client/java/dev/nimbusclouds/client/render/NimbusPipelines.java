@@ -10,9 +10,9 @@ import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.UniformType;
+import java.util.Optional;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.pipeline.RenderPipelines;
-import java.util.Optional;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -74,6 +74,63 @@ public final class NimbusPipelines {
 	public static final RenderPipeline FADING_CLOUDS = RenderPipeline.builder(SNIPPET)
 		.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds_fading"))
 		.withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
+		.build();
+
+	/** The sky of a shader pack's frame (see SkyProbe), read by the clouds drawn over the pack. */
+	private static final BindGroupLayout PACK_SKY = BindGroupLayout.builder()
+		.withUniform("SkyProbe", UniformType.COMBINED_IMAGE_SAMPLER)
+		.build();
+
+	/** {@link #CLOUDS} over a shader pack: coloured by the pack's sky instead of the game's. */
+	public static final RenderPipeline PACK_CLOUDS = RenderPipeline.builder(SNIPPET)
+		.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds_pack"))
+		.withShaderDefine("PACK_SKY")
+		.withBindGroupLayout(PACK_SKY)
+		.build();
+
+	/** {@link #FADING_CLOUDS} over a shader pack. */
+	public static final RenderPipeline PACK_FADING_CLOUDS = RenderPipeline.builder(SNIPPET)
+		.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/volumetric_clouds_fading_pack"))
+		.withShaderDefine("PACK_SKY")
+		.withBindGroupLayout(PACK_SKY)
+		.withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
+		.build();
+
+	/** {@link #RAIN_SHAFTS} over a shader pack. */
+	public static final RenderPipeline PACK_RAIN_SHAFTS = RenderPipeline.builder(RAIN_SNIPPET)
+		.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/rain_shafts_pack"))
+		.withShaderDefine("PACK_SKY")
+		.withBindGroupLayout(PACK_SKY)
+		.build();
+
+	private static final Identifier PROBE_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/sky_probe");
+	private static final ColorTargetState PROBE_TARGET = ColorTargetState.DEFAULT;
+
+	/** The probe's one half-float colour target (see SkyProbe). */
+	public static final com.mojang.renderpearl.api.pipeline.RenderPassLayout PROBE_LAYOUT =
+		com.mojang.renderpearl.api.pipeline.RenderPassLayout.simple("Nimbus sky probe", GpuFormat.RGBA16_FLOAT);
+
+	/** The sky pixels of the pack's frame, averaged over a grid on the screen (see SkyProbe). */
+	public static final RenderPipeline SKY_PROBE = RenderPipeline.builder()
+		.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/sky_probe"))
+		.withVertexShader(PROBE_SHADER)
+		.withFragmentShader(PROBE_SHADER)
+		.withBindGroupLayout(BindGroupLayout.builder()
+			.withUniform("ProbeColor", UniformType.COMBINED_IMAGE_SAMPLER)
+			.withUniform("ProbeDepth", UniformType.COMBINED_IMAGE_SAMPLER)
+			.build())
+		.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+		.withColorTargetState(PROBE_TARGET)
+		.build();
+
+	/** The parts of the probe without sky filled from around them, plus its summary row. */
+	public static final RenderPipeline SKY_PROBE_FILL = RenderPipeline.builder()
+		.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/sky_probe_fill"))
+		.withVertexShader(PROBE_SHADER)
+		.withFragmentShader(Identifier.fromNamespaceAndPath("nimbusclouds", "core/sky_probe_fill"))
+		.withBindGroupLayout(BindGroupLayout.builder().withUniform("ProbeRaw", UniformType.COMBINED_IMAGE_SAMPLER).build())
+		.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+		.withColorTargetState(PROBE_TARGET)
 		.build();
 
 	private static final Identifier SHADOW_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/cloud_shadows");

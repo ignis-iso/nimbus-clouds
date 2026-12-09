@@ -42,6 +42,13 @@ layout(location = 1) in vec4 vertexColor;
 layout(location = 2) in vec3 rainCoord;
 layout(location = 3) in vec2 faceNormal;
 layout(location = 4) in float snowFlag;
+#ifdef PACK_SKY
+layout(location = 5) in vec4 packSky;
+#endif
+
+// What far rain fades into: the horizon (FogColor), or over a shader pack the pack's sky behind it.
+vec3 horizonColor;
+float packAir = 0.0;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -68,17 +75,22 @@ float noise(vec2 p) {
 // the end of the reach the colour of the horizon takes over. Less blue at sunrise and sunset, when
 // the horizon glows. hazeMax: how far it goes at most (giant storms stand out a little more).
 vec3 aerialPerspective(vec3 color, float horizontal, float hazeEnd, float hazeMax) {
-    float luminance = dot(FogColor.rgb, vec3(0.299, 0.587, 0.114));
+    float luminance = dot(horizonColor, vec3(0.299, 0.587, 0.114));
     // The sky's hue at the horizon's brightness: blue by day, deep blue at night, never brighter than the horizon.
     vec3 hue = SkyTint.rgb / max(dot(SkyTint.rgb, vec3(0.299, 0.587, 0.114)), 0.05);
-    vec3 air = mix(FogColor.rgb, clamp(hue * luminance, 0.0, 1.0), 0.55 * (1.0 - 0.7 * SunsetColor.w));
+    vec3 air = mix(horizonColor, clamp(hue * luminance, 0.0, 1.0), 0.55 * (1.0 - 0.7 * SunsetColor.w) * (1.0 - packAir));
     float scattered = 1.0 - exp(-horizontal / 1600.0);
     float horizon = smoothstep(hazeEnd * 0.25, hazeEnd, horizontal);
-    vec3 inscatter = mix(air, FogColor.rgb, horizon);
+    vec3 inscatter = mix(air, horizonColor, horizon);
     return mix(color, inscatter, hazeMax * max(0.75 * scattered, horizon));
 }
 
 void main() {
+    horizonColor = FogColor.rgb;
+    #ifdef PACK_SKY
+    horizonColor = mix(horizonColor, packSky.rgb, packSky.a);
+    packAir = packSky.a;
+    #endif
     // Rain stops at the ground and on roofs: none falls inside a building or a mountain.
     if (belowTerrain(relativePos, TerrainCut, 0.0)) {
         discard;

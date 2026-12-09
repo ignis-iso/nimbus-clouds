@@ -52,6 +52,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			return;
 		}
 
+		// NIMBUS_FOCUS=iris: the clouds under Iris shader packs (run with -Pcompat=iris, see IrisShots).
+		if ("iris".equals(System.getenv("NIMBUS_FOCUS"))) {
+			IrisShots.run(context);
+			return;
+		}
+
 		// NIMBUS_FOCUS=fog: the volumetric fog over a swamp, a river and a desert (a normal world too).
 		if ("fog".equals(System.getenv("NIMBUS_FOCUS"))) {
 			fogShots(context);

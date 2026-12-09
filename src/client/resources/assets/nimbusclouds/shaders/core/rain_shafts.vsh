@@ -35,6 +35,17 @@ layout(location = 2) out vec3 rainCoord;
 layout(location = 3) out vec2 faceNormal;
 layout(location = 4) out float snowFlag;
 
+#ifdef PACK_SKY
+// Over a shader pack: the pack's sky (see SkyProbe and volumetric_clouds.vsh), and what the haze
+// fades into (rgb: the sky right behind, a: how far to trust it).
+uniform sampler2D SkyProbe;
+layout(location = 5) out vec4 packSky;
+
+vec3 hueOf(vec3 c) {
+    return c / max(max(c.r, c.g), max(c.b, 1.0e-3));
+}
+#endif
+
 const int packedX = 0xF03CC3;
 const int packedY = 0x6666F0;
 const int packedZ = 0xC3F066;
@@ -119,12 +130,23 @@ void main() {
 
     // Rain is lit like the shaded underside of the cloud it falls from. Looking towards the sun, the
     // drops scatter its light forward and the curtain shines.
-    vec3 shadow = mix(vec3(1.0), SkyTint.rgb, 0.85) * 0.74;
-    vec3 lightColor = mix(vec3(1.0, 0.99, 0.96), SunsetColor.rgb * 1.35, clamp(SunsetColor.w * 1.2, 0.0, 1.0));
+    vec3 skyHue = SkyTint.rgb;
+    vec3 glowColor = SunsetColor.rgb;
+    #ifdef PACK_SKY
+    float trust = texelFetch(SkyProbe, ivec2(0, 9), 0).a;
+    vec4 clip = gl_Position;
+    vec2 screen = clip.w > 1.0e-3 ? clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0) : vec2(0.5, 1.0);
+    vec3 behind = textureLod(SkyProbe, vec2((screen.x * 15.0 + 0.5) / 16.0, (screen.y * 8.0 + 0.5) / 10.0), 0.0).rgb;
+    skyHue = mix(skyHue, mix(hueOf(texelFetch(SkyProbe, ivec2(1, 9), 0).rgb), vec3(1.0), 0.2), 0.8 * trust);
+    glowColor = mix(glowColor, hueOf(texelFetch(SkyProbe, ivec2(2, 9), 0).rgb), 0.7 * trust);
+    packSky = vec4(behind, trust);
+    #endif
+    vec3 shadow = mix(vec3(1.0), skyHue, 0.85) * 0.74;
+    vec3 lightColor = mix(vec3(1.0, 0.99, 0.96), glowColor * 1.35, clamp(SunsetColor.w * 1.2, 0.0, 1.0));
     float forward = pow(max(dot(normalize(pos), LightDir.xyz), 0.0), 5.0);
     float lit = clamp((0.2 + 0.65 * forward) * LightDir.w, 0.0, 1.0);
     vec3 color = mix(shadow, lightColor, lit);
-    color = mix(color, color * mix(vec3(1.0), SunsetColor.rgb * 1.2, 0.4), SunsetColor.w);
+    color = mix(color, color * mix(vec3(1.0), glowColor * 1.2, 0.4), SunsetColor.w);
     // Heavy rain is darker: it falls from deep, dark storm clouds.
     color *= mix(1.0, mix(0.72, 0.9, snow), rain);
     // Snow is whiter than rain: the flakes scatter the light that drops let through.

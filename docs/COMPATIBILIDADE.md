@@ -32,6 +32,28 @@ As recomendações 1 do Iris e 1 e 2 do DH foram implementadas, assim como a lib
   `Skipping TRANSLUCENT draw`. Limites: as nuvens não recebem a iluminação, a neblina nem o tonemapping do pack,
   e packs com nuvens próprias continuam desenhando as deles. Complementary, BSL, Bliss, Solas e Photon ainda
   não foram testados.
+- **Complementary Reimagined/Unbound r5.9.3 e Solas 3.9 (Iris 1.12.3 + Sodium 0.9.4), teste
+  `NIMBUS_FOCUS=iris`:**
+  - **[medido]** O `render3dHud` roda depois que o `LevelRenderer` tirou a rotação da câmera da pilha
+    model-view. As nuvens eram desenhadas sem ela: giravam junto com a tela, como a mão, e os setores
+    escolhidos pelo recorte da visão (que usa a câmera certa) apareciam como retângulos recortados no céu.
+    Agora a rotação é empilhada de novo só para esse desenho.
+  - **[medido]** Quando o pack desliga as nuvens do jogo, o Nimbus se prepara no `render3dHud`. Essa
+    preparação deixava marcado "já preparado" para o quadro seguinte, que então pulava a preparação. A
+    sombra aparecia em quadros alternados (piscava) e as nuvens andavam a meia taxa. Corrigido; três quadros
+    seguidos agora diferem em menos de 1 nível de 255.
+  - **[medido]** Cores: o pack pinta o próprio céu, e as nuvens ficavam azul-acinzentadas sob o pôr do sol
+    quente do Complementary e o rosa do Solas. O `SkyProbe` lê o céu da imagem pronta do pack, em duas
+    passadas minúsculas sobre uma grade de 16×9 da tela. As pipelines `PACK_SKY` das nuvens e da chuva
+    usam essa leitura para o tom da sombra, o brilho do pôr do sol, a névoa da distância e o brilho em volta
+    do sol.
+  - **[medido]** As sombras no chão e a névoa volumétrica são desenhadas sobre a imagem pronta do pack, com a
+    mesma profundidade. Desligue as sombras de nuvem do próprio pack (`VC_SHADOWS` no Solas; no
+    Complementary `CLOUD_SHADOWS` já vem desligada).
+  - **[inferido]** O que falta só sai com as nuvens dentro do pipeline do pack, antes dos passes `composite`.
+    Ali o bloom, o TAA e os raios de luz do pack também tratariam as nuvens como parte do mundo. Sem isso o
+    pack faz o bloom do sol mesmo com o sol coberto. O problema é que cada pack guarda as cores num formato
+    próprio (HDR linear, codificações diferentes), e a solução depende de detalhes internos do Iris.
 
 Para repetir: `./gradlew runClient -Pcompat=sodium,iris,dh` monta o jogo com esses mods (versões em
 `gradle.properties`).
