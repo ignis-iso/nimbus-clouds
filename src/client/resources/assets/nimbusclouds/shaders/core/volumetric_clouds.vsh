@@ -107,19 +107,55 @@ float skyDrop(vec2 xz) {
     return Planet.x * (d <= 0.0 ? 0.0 : d < knee ? d * d / (2.0 * knee) : d - 0.5 * knee);
 }
 
+// The colours the clouds take from the sky: the game's (CloudInfo, FogColor), or over a shader pack
+// the pack's own, read from its frame (see packSky).
+vec3 skyHue;       // hue of the sky, colours the shaded parts
+vec3 glowColor;    // the light at sunrise and sunset
+vec3 horizonColor; // what far clouds fade into
+float packAir = 0.0; // over a pack: far clouds fade straight into the sky right behind them
+
+#ifdef PACK_SKY
+// The pack's sky (SkyProbe): 16 x 9 regions of the screen, then a summary row (whole sky, upper half,
+// lower half). Alpha of the whole: how far to trust it (0: no sky on screen at all).
+uniform sampler2D SkyProbe;
+
+vec3 hueOf(vec3 c) {
+    return c / max(max(c.r, c.g), max(c.b, 1.0e-3));
+}
+
+void packSky(vec4 clip) {
+    float trust = texelFetch(SkyProbe, ivec2(0, 9), 0).a;
+    if (trust <= 0.0) {
+        return;
+    }
+
+    // The sky right behind this corner, from where it lands on the screen.
+    vec2 screen = clip.w > 1.0e-3 ? clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0) : vec2(0.5, 1.0);
+    vec3 behind = textureLod(SkyProbe, vec2((screen.x * 15.0 + 0.5) / 16.0, (screen.y * 8.0 + 0.5) / 10.0), 0.0).rgb;
+    vec3 upper = texelFetch(SkyProbe, ivec2(1, 9), 0).rgb;
+    vec3 lower = texelFetch(SkyProbe, ivec2(2, 9), 0).rgb;
+    // The shaded parts take the hue of the pack's sky overhead (built like the game's, see
+    // NimbusCloudRenderer), the light at dusk and dawn the glow of its horizon.
+    skyHue = mix(skyHue, mix(hueOf(upper), vec3(1.0), 0.2), 0.8 * trust);
+    glowColor = mix(glowColor, hueOf(lower), 0.7 * trust);
+    horizonColor = mix(horizonColor, behind, trust);
+    packAir = trust;
+}
+#endif
+
 // Aerial perspective. Between the eye and a far cloud the air scatters light towards the eye: it
 // lifts the dark parts (storm bases do not stay black kilometres away) and tints everything with the
 // blue of the sky, building up exponentially from a few hundred blocks out, as real air does. Towards
 // the end of the reach the colour of the horizon takes over. Less blue at sunrise and sunset, when
 // the horizon glows. hazeMax: how far it goes at most (giant storms stand out a little more).
 vec3 aerialPerspective(vec3 color, float horizontal, float hazeEnd, float hazeMax) {
-    float luminance = dot(FogColor.rgb, vec3(0.299, 0.587, 0.114));
+    float luminance = dot(horizonColor, vec3(0.299, 0.587, 0.114));
     // The sky's hue at the horizon's brightness: blue by day, deep blue at night, never brighter than the horizon.
-    vec3 hue = SkyTint.rgb / max(dot(SkyTint.rgb, vec3(0.299, 0.587, 0.114)), 0.05);
-    vec3 air = mix(FogColor.rgb, clamp(hue * luminance, 0.0, 1.0), 0.55 * (1.0 - 0.7 * SunsetColor.w));
+    vec3 hue = skyHue / max(dot(skyHue, vec3(0.299, 0.587, 0.114)), 0.05);
+    vec3 air = mix(horizonColor, clamp(hue * luminance, 0.0, 1.0), 0.55 * (1.0 - 0.7 * SunsetColor.w) * (1.0 - packAir));
     float scattered = 1.0 - exp(-horizontal / 1600.0);
     float horizon = smoothstep(hazeEnd * 0.25, hazeEnd, horizontal);
-    vec3 inscatter = mix(air, FogColor.rgb, horizon);
+    vec3 inscatter = mix(air, horizonColor, horizon);
     return mix(color, inscatter, hazeMax * max(0.75 * scattered, horizon));
 }
 
@@ -187,6 +223,12 @@ void main() {
     }
     pos.y -= skyDrop(pos.xz);
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
+    skyHue = SkyTint.rgb;
+    glowColor = SunsetColor.rgb;
+    horizonColor = FogColor.rgb;
+    #ifdef PACK_SKY
+    packSky(gl_Position);
+    #endif
     relativePos = pos;
     vertexDistance = fog_spherical_distance(pos);
     // Clouds sink into the haze of the horizon with distance and only turn see-through at the very
@@ -214,20 +256,20 @@ void main() {
     // Shaded parts take the colour of the sky; hollows and the depths of big towers are deeper.
     float ambientLight = skyView[direction] * (1.0 - 0.30 * ao) * (1.0 - 0.28 * skyOcclusion);
     ambientLight = mix(0.84 * (1.0 - 0.28 * skyOcclusion), ambientLight, 0.25 + 0.75 * detail);
-    vec3 shadow = mix(vec3(1.0), SkyTint.rgb, 0.85) * mix(0.70, 0.97, ambientLight);
-    shadow = mix(shadow, mix(vec3(0.94), SkyTint.rgb, 0.35), LayerStyle.y * 0.6);
+    vec3 shadow = mix(vec3(1.0), skyHue, 0.85) * mix(0.70, 0.97, ambientLight);
+    shadow = mix(shadow, mix(vec3(0.94), skyHue, 0.35), LayerStyle.y * 0.6);
 
     // Direct light: wrapped so faces beside the light still catch some, blocked by cloud in the way.
     float facing = clamp(dot(normal, LightDir.xyz) * 0.65 + 0.35, 0.0, 1.0);
     facing = mix(0.35 + 0.3 * max(LightDir.y, 0.0), facing, 0.3 + 0.7 * detail);
     float direct = facing * sunVisible * LightDir.w;
-    vec3 lightColor = mix(vec3(1.0, 0.99, 0.96), SunsetColor.rgb * 1.35, clamp(SunsetColor.w * 1.2, 0.0, 1.0));
+    vec3 lightColor = mix(vec3(1.0, 0.99, 0.96), glowColor * 1.35, clamp(SunsetColor.w * 1.2, 0.0, 1.0));
     vec3 color = mix(shadow, lightColor, direct);
 
     // At sunrise and sunset the whole cloud picks up some of the glow.
     // High thin clouds still catch the sun after it has set below: they glow much more.
     float glow = 0.35 + 0.45 * LayerStyle.y;
-    color = mix(color, color * mix(vec3(1.0), SunsetColor.rgb * 1.2, glow), SunsetColor.w);
+    color = mix(color, color * mix(vec3(1.0), glowColor * 1.2, glow), SunsetColor.w);
 
     // A touch of per-voxel variation, like the uneven surface of a real cloud.
     // The wind has moved this voxel from another cell over the step: blend from that cell's touch.
