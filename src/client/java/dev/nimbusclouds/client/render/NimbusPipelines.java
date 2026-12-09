@@ -2,6 +2,7 @@ package dev.nimbusclouds.client.render;
 
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.BlendFactor;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
@@ -103,6 +104,32 @@ public final class NimbusPipelines {
 	public static final OitPipelineSet OIT_CLOUDS = RenderPipelines.register(
 		OitPipelineSet.builder("nimbusclouds_volumetric_clouds", RenderPipeline.builder(OIT_SNIPPET))
 			.withDepthBoundsModifier(depthBounds -> depthBounds.withDepthStencilState(DepthStencilState.DEFAULT))
+			.build()
+	);
+
+	private static final Identifier SHADOW_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/cloud_shadows");
+
+	/** The world's depth, the maps of the clouds' shadow near and far (see CloudShadows) and the terrain heights. */
+	private static final BindGroupLayout SHADOWS = BindGroupLayout.builder()
+		.withUniform("DepthSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+		.withUniform("CloudShadowInfo", UniformType.UNIFORM_BUFFER)
+		.withUniform("CloudShadowMap", UniformType.TEXEL_BUFFER, GpuFormat.R8_UNORM)
+		.withUniform("CloudShadowFar", UniformType.TEXEL_BUFFER, GpuFormat.R8_UNORM)
+		.build();
+
+	/**
+	 * Shadows of the clouds on the ground: a full-screen triangle that multiplies the picture by the
+	 * light left under the clouds (the alpha stays). No depth attachment: the depth is read instead.
+	 */
+	public static final RenderPipeline CLOUD_SHADOWS = RenderPipelines.register(
+		RenderPipeline.builder(RenderPipelines.MATRICES_FOG_SNIPPET)
+			.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/cloud_shadows"))
+			.withVertexShader(SHADOW_SHADER)
+			.withFragmentShader(SHADOW_SHADER)
+			.withBindGroupLayout(SHADOWS)
+			.withBindGroupLayout(TERRAIN)
+			.withColorTargetState(new ColorTargetState(new BlendFunction(BlendFactor.ZERO, BlendFactor.SRC_COLOR, BlendFactor.ZERO, BlendFactor.ONE)))
+			.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
 			.build()
 	);
 

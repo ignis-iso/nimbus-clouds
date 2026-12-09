@@ -31,6 +31,7 @@
 	"nimbusclouds.config.farDistance.off": "Off",
 	"nimbusclouds.config.farDistance.auto": "follows DH/Voxy",
 	"nimbusclouds.config.cloudShade": "Clouds dim the sunlight",
+	"nimbusclouds.config.cloudShadows": "Cloud shadows on the ground",
 	"nimbusclouds.config.localWeather": "Rain under rain clouds",
 	"nimbusclouds.config.shaderPackClouds": "Nimbus clouds with shader packs",
 	"nimbusclouds.config.shaderPackOverlay": "Shader pack in use: Nimbus draws its clouds over the pack (turn off the pack's own clouds)",

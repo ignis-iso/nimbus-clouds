@@ -61,6 +61,10 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			context.waitTicks(60);
 			shot(context, world, "time set 6000", "tp @a 0 -58 0 -60 -10", "6g_ground_shade_off");
 			setFlag(context, "cloudShade", true);
+			// Cloud shadows on the ground are on in the shot above; here without them.
+			setFlag(context, "cloudShadows", false);
+			shot(context, world, "time set 6000", "tp @a 0 -58 0 -60 -10", "6g2_ground_shadows_off");
+			setFlag(context, "cloudShadows", true);
 
 			// Local weather: clear sky, standing under a storm cell. It rains there and nowhere else.
 			setConfig(context, "stormFrequency", 1.0);
@@ -260,6 +264,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			return;
 		}
 
+		// NIMBUS_FOCUS=shadows shows the clouds' shadows on the ground, with the setting on and off.
+		if ("shadows".equals(System.getenv("NIMBUS_FOCUS"))) {
+			shadowShots(context, world);
+			return;
+		}
+
 		// NIMBUS_FOCUS=height compares cloud base heights seen from sea level.
 		if ("height".equals(System.getenv("NIMBUS_FOCUS"))) {
 			heightShots(context, world);
@@ -428,6 +438,31 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " rd=" + mc.options.renderDistance().get() + " " + rendererState()));
 	}
 
+	/** The voxels over the 384 blocks around the origin next to their shadow, as the renderer sees them now. */
+	private static void shadowMap(ClientGameTestContext context, String name) {
+		context.runOnClient(mc -> {
+			try {
+				Class<?> c = Class.forName("dev.nimbusclouds.client.render.NimbusCloudRenderer");
+				Object instance = c.getField("INSTANCE").get(null);
+				java.nio.file.Path dir = mc.gameDirectory.toPath().resolve("screenshots");
+				java.nio.file.Files.createDirectories(dir);
+				c.getMethod("writeShadowMap", java.nio.file.Path.class, int.class, int.class, int.class)
+					.invoke(instance, dir.resolve(name + ".png"), -192, -192, 384);
+			} catch (ReflectiveOperationException | java.io.IOException e) {
+				throw new RuntimeException(e);
+			}
+		});
+	}
+
+	/** Like {@link #farShot}, at any time of day. */
+	private static void timedShot(ClientGameTestContext context, TestSingleplayerContext world, String time, String tp, String name) {
+		world.getServer().runCommand(time);
+		world.getServer().runCommand(tp);
+		context.waitTicks(200);
+		context.takeScreenshot(name);
+		context.runOnClient(mc -> System.out.println("[NimbusTest] " + name + " rd=" + mc.options.renderDistance().get() + " " + rendererState()));
+	}
+
 	/** /fill in slabs small enough for the command's block limit. */
 	private static void fill(TestSingleplayerContext world, int x1, int y1, int z1, int x2, int y2, int z2, String block) {
 		int area = (x2 - x1 + 1) * (z2 - z1 + 1);
@@ -529,6 +564,99 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		setInt(context, "farDistance", 4096);
 		setInt(context, "maxDistance", 1280);
 		setInt(context, "heightOffset", 0);
+	}
+
+	/**
+	 * Shadows of the clouds on the flat ground, with mobs and a small building in them: from the ground at
+	 * noon, in the afternoon (long shadows to the east) and at night, straight down from below the clouds,
+	 * and from above the clouds (the shadows lie beside the gaps, away from the sun). Each with the
+	 * setting on and off, then the frame time with and without them.
+	 */
+	private static void shadowShots(ClientGameTestContext context, TestSingleplayerContext world) {
+		setConfig(context, "coverage", 0.55);
+		// With Voxy or Distant Horizons (-Pcompat=voxy or dh): the shadows on their distant terrain too.
+		net.fabricmc.loader.api.FabricLoader loader = net.fabricmc.loader.api.FabricLoader.getInstance();
+		if (loader.isModLoaded("voxy") || loader.isModLoaded("distanthorizons")) {
+			lodShadowShots(context, world, loader.isModLoaded("voxy") ? "voxy" : "dh");
+		}
+
+		context.runOnClient(mc -> mc.options.renderDistance().set(12));
+		// Something standing on the ground: a hut with a roof (its inside stays as it is) and a few cows.
+		world.getServer().runCommand("forceload add -16 -16 112 112");
+		fill(world, 30, -60, 12, 38, -55, 20, "stone_bricks");
+		fill(world, 31, -60, 13, 37, -56, 19, "air");
+		fill(world, 34, -60, 12, 34, -58, 12, "air");
+		for (int i = 0; i < 6; i++) {
+			world.getServer().runCommand("summon cow " + (14 + i * 4) + " -60 " + (4 + (i % 3) * 5) + " {NoAI:1b}");
+		}
+
+		String ground = "tp @a 0 -52 0 -60 22";
+		String[][] scenes = {
+			{"time set 6000", ground, "s1_noon_ground"},
+			{"time set 9500", ground, "s2_afternoon_ground"},
+			{"time set 6000", "tp @a 0 70 0 0 90", "s3_noon_straight_down"},
+			{"time set 9500", "tp @a 0 70 0 0 90", "s4_afternoon_straight_down"},
+			{"time set 9500", "tp @a 0 420 0 -60 55", "s5_afternoon_above_clouds"},
+			{"time set 18000", ground, "s6_night_ground"},
+			{"time set 4000", "tp @a 30 -52 30 180 20", "s7_morning_hut"},
+			// Up among the clouds: what is translucent (fading clouds, rain curtains) must not take the ground's shadow.
+			{"time set 6000", "tp @a 0 215 0 -60 -6", "s9_noon_among_clouds"},
+		};
+		for (String[] scene : scenes) {
+			timedShot(context, world, scene[0], scene[1], scene[2]);
+			if (scene[2].contains("straight_down")) {
+				shadowMap(context, scene[2] + "_map");
+			}
+
+			// Long enough for the sky light to settle where it was without the shadows (it eases over a second).
+			setFlag(context, "cloudShadows", false);
+			context.waitTicks(40);
+			context.takeScreenshot(scene[2] + "_off");
+			setFlag(context, "cloudShadows", true);
+		}
+
+		// Improved transparency draws the shadows before the translucent world instead of after it.
+		setImprovedTransparency(context, true);
+		timedShot(context, world, "time set 6000", ground, "s8_noon_ground_oit");
+		setImprovedTransparency(context, false);
+
+		// GPU time of the pass (each tick of the test renders one frame), and the clouds' own for scale.
+		world.getServer().runCommand("time set 6000");
+		world.getServer().runCommand(ground);
+		setProfiling(context, true);
+		context.waitTicks(300);
+		context.runOnClient(mc -> System.out.println("[NimbusPerf] shadows on " + timings() + " | " + rendererState()));
+		setProfiling(context, false);
+		setFlag(context, "cloudShadows", true);
+		setConfig(context, "coverage", 0.5);
+		context.runOnClient(mc -> mc.options.renderDistance().set(5));
+	}
+
+	/**
+	 * The shadows on Voxy's or Distant Horizons' terrain: the game's own terrain only reaches 96 blocks,
+	 * everything farther is theirs. Their terrain is loaded first with a long render distance.
+	 */
+	private static void lodShadowShots(ClientGameTestContext context, TestSingleplayerContext world, String mod) {
+		context.runOnClient(mc -> mc.options.renderDistance().set(20));
+		world.getServer().runCommand("tp @a 0 60 0 -60 25");
+		context.waitTicks(mod.equals("dh") ? 900 : 500);
+		context.runOnClient(mc -> mc.options.renderDistance().set(6));
+		String[][] scenes = {
+			{"time set 9500", "tp @a 0 60 0 -60 25", "l1_" + mod + "_afternoon_down"},
+			{"time set 6000", "tp @a 0 -20 0 -60 8", "l2_" + mod + "_noon_low"},
+		};
+		for (String[] scene : scenes) {
+			timedShot(context, world, scene[0], scene[1], scene[2]);
+			setFlag(context, "cloudShadows", false);
+			context.waitTicks(40);
+			context.takeScreenshot(scene[2] + "_off");
+			setFlag(context, "cloudShadows", true);
+		}
+
+		setProfiling(context, true);
+		context.waitTicks(300);
+		context.runOnClient(mc -> System.out.println("[NimbusPerf] " + mod + " shadows on " + timings() + " | " + rendererState()));
+		setProfiling(context, false);
 	}
 
 	/** The clouds from sea level with the base at several minimum heights (0 = vanilla height). */
