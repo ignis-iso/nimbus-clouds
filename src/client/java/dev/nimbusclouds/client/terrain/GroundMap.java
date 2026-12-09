@@ -334,7 +334,7 @@ public final class GroundMap {
 		for (int c = 0; c < tile.length; c++) {
 			int x = tx * TILE_BLOCKS + (c % TILE) * CELL + CELL / 2;
 			int z = tz * TILE_BLOCKS + (c / TILE) * CELL + CELL / 2;
-			tile[c] = clamp(generator.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, level, random));
+			tile[c] = clamp(generator.getFirstFreeHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, level, random));
 		}
 
 		this.generatorNanos += System.nanoTime() - start;
