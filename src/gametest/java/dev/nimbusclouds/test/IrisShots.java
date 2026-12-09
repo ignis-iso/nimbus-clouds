@@ -118,6 +118,11 @@ final class IrisShots {
 		shot(context, world, "time set 6000", "weather clear", "tp @a " + x + " 470 " + z + " -60 18", label + "_above");
 		// The ground under the clouds (their shadows) and a valley at dawn (the volumetric fog).
 		shot(context, world, "time set 5000", "weather clear", "tp @a " + x + " " + (ground + 40) + " " + z + " -60 30", label + "_shadows");
+		// The very next frames: nothing may flicker from one frame to the next (compare the three shots).
+		context.waitTick();
+		context.takeScreenshot("iris_" + label + "_shadows_next1");
+		context.waitTick();
+		context.takeScreenshot("iris_" + label + "_shadows_next2");
 		shot(context, world, "time set 23500", "weather clear", "tp @a " + x + " " + (ground + 12) + " " + z + " -60 8", label + "_fog_dawn");
 		// The noon sky again from a turned camera, then from 300 blocks away: the clouds keep their place.
 		shot(context, world, "time set 6000", "weather clear", "tp @a " + eye + " 20 -35", label + "_turned");

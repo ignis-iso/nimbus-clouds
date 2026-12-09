@@ -132,6 +132,15 @@ public final class NimbusPipelines {
 			.build()
 	);
 
+	/** {@link #RAIN_SHAFTS} over a shader pack. */
+	public static final RenderPipeline PACK_RAIN_SHAFTS = RenderPipelines.register(
+		RenderPipeline.builder(RAIN_SNIPPET)
+			.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/rain_shafts_pack"))
+			.withShaderDefine("PACK_SKY")
+			.withBindGroupLayout(PACK_SKY)
+			.build()
+	);
+
 	private static final Identifier PROBE_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/sky_probe");
 	private static final ColorTargetState PROBE_TARGET = new ColorTargetState(Optional.empty(), GpuFormat.RGBA16_FLOAT, ColorTargetState.WRITE_ALL);
 

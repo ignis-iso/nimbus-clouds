@@ -155,14 +155,32 @@ public final class VolumetricFog implements AutoCloseable {
 	private VolumetricFog() {
 	}
 
-	/** Whether the fog is on: setting on, Nimbus on, no failure, and no shader pack (packs have their own fog). */
+	/**
+	 * Whether the fog is on: setting on, Nimbus on, no failure, and with a shader pack only when Nimbus
+	 * draws its clouds over the pack.
+	 */
 	public static boolean enabled() {
 		NimbusConfig config = NimbusConfig.get();
-		return config.enabled && config.volumetricFog && !INSTANCE.failed && !IrisCompat.shaderPackInUse();
+		return config.enabled && config.volumetricFog && !INSTANCE.failed && (!IrisCompat.shaderPackInUse() || NimbusCloudRenderer.enabled());
 	}
 
 	/** Called after the world's translucent pass, before outlines and the hand. Never throws. */
 	public void render() {
+		// Iris drops what is drawn there with a pack on: then the fog goes over its finished frame.
+		if (!IrisCompat.shaderPackInUse()) {
+			this.renderNow();
+		}
+	}
+
+	/**
+	 * Over a shader pack's finished frame, after the clouds (see NimbusCloudRenderer), with the camera
+	 * rotation pushed back on the model-view stack. Never throws.
+	 */
+	public void renderOverShaderPack() {
+		this.renderNow();
+	}
+
+	private void renderNow() {
 		this.drawnThisFrame = false;
 		try {
 			this.doRender();

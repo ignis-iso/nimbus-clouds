@@ -235,15 +235,23 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				state.cloudColor, status, state.cloudHeight, minecraft.options.cloudRange().get(), state.cameraRenderState.pos, state.gameTime,
 				state.worldPartialTicks
 			);
+			// That was this frame's own preparation, not the game's for the next one: left set, it made
+			// every other frame skip preparing (shadows drawn one frame in two, clouds updated at half rate).
+			self.preparedThisFrame = false;
 		}
 
-		if (!self.hasSomethingToDraw()) {
-			return;
+		boolean clouds = self.hasSomethingToDraw();
+		// The shadows on the pack's finished ground (the sky, where nothing was drawn, is left alone).
+		try {
+			self.shadows.renderOverPack(target, state.cameraRenderState.viewRotationMatrix, self.terrainCut.buffer());
+		} catch (RuntimeException e) {
+			LOGGER.error("Nimbus Clouds failed to draw the cloud shadows over the shader pack", e);
+			self.shadows.release();
 		}
 
 		// The pack's sky, read before the clouds cover it. Without it the clouds keep the game's colours.
 		GpuTextureView sky = null;
-		if (!self.skyProbeFailed) {
+		if (clouds && !self.skyProbeFailed) {
 			try {
 				sky = self.skyProbe.update(target);
 			} catch (RuntimeException e) {
@@ -258,18 +266,25 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
 		modelViewStack.pushMatrix();
 		modelViewStack.mul(state.cameraRenderState.viewRotationMatrix);
-		try (RenderPass renderPass = RenderSystem.getDevice()
-				.createCommandEncoder()
-				.createRenderPass(() -> "Nimbus Clouds over shader pack", target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
-			renderPass.pushDebugGroup(() -> "Nimbus Clouds");
-			RenderSystem.bindDefaultUniforms(renderPass);
-			if (sky != null) {
-				self.draw(renderPass, NimbusPipelines.PACK_CLOUDS, NimbusPipelines.PACK_FADING_CLOUDS, NimbusPipelines.RAIN_SHAFTS, sky);
-			} else {
-				self.draw(renderPass, NimbusPipelines.CLOUDS, NimbusPipelines.FADING_CLOUDS, NimbusPipelines.RAIN_SHAFTS, null);
+		try {
+			if (clouds) {
+				try (RenderPass renderPass = RenderSystem.getDevice()
+						.createCommandEncoder()
+						.createRenderPass(() -> "Nimbus Clouds over shader pack", target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
+					renderPass.pushDebugGroup(() -> "Nimbus Clouds");
+					RenderSystem.bindDefaultUniforms(renderPass);
+					if (sky != null) {
+						self.draw(renderPass, NimbusPipelines.PACK_CLOUDS, NimbusPipelines.PACK_FADING_CLOUDS, NimbusPipelines.PACK_RAIN_SHAFTS, sky);
+					} else {
+						self.draw(renderPass, NimbusPipelines.CLOUDS, NimbusPipelines.FADING_CLOUDS, NimbusPipelines.RAIN_SHAFTS, null);
+					}
+
+					renderPass.popDebugGroup();
+				}
 			}
 
-			renderPass.popDebugGroup();
+			// The ground fog goes over everything, the clouds included, as without a pack.
+			VolumetricFog.INSTANCE.renderOverShaderPack();
 		} finally {
 			modelViewStack.popMatrix();
 		}
@@ -349,7 +364,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		this.deckBottomY = cloudBottom;
 		LightState light = computeLight(minecraft, config.sunLighting, partialTicks, rain);
 		// The shadows need the terrain heights too (to leave caves alone), even when the clouds ignore the terrain.
-		boolean shadowsOn = config.cloudShadows && !IrisCompat.shaderPackInUse();
+		boolean shadowsOn = config.cloudShadows;
 		this.terrainCut.update(config.terrainInteraction || shadowsOn, cameraPos);
 		this.terrainUniform = config.terrainInteraction ? this.terrainCut.uniform(cameraPos) : new float[4];
 		int radiusBlocks = Math.min(range * 16, config.maxDistance);
@@ -680,7 +695,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	/** Shadows wait to be drawn this frame (the classic translucent world is then drawn after them). */
 	public static boolean shadowsPending() {
 		NimbusCloudRenderer self = INSTANCE;
-		return !self.failed && enabled() && self.shadows.pending();
+		// Over a shader pack they wait for the pack's finished frame (renderOverShaderPack).
+		return !self.failed && enabled() && !overShaderPack() && self.shadows.pending();
 	}
 
 	/**
@@ -689,7 +705,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	 */
 	public static void renderShadows(RenderTarget target) {
 		NimbusCloudRenderer self = INSTANCE;
-		if (self.failed || !enabled()) {
+		if (self.failed || !enabled() || overShaderPack()) {
 			return;
 		}
 
@@ -1599,6 +1615,9 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 					renderPass.setPipeline(RenderSystem.getCompiledPipeline(rainPipeline));
 					renderPass.setUniform("DynamicTransforms", dynamicTransforms);
 					renderPass.setUniform("CloudTerrain", this.terrainCut.buffer());
+					if (sky != null) {
+						renderPass.setUniform("SkyProbe", sky, linear);
+					}
 					rainPipelineSet = true;
 				}
 

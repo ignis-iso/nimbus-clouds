@@ -113,6 +113,7 @@ vec3 skyHue;       // hue of the sky, colours the shaded parts
 vec3 glowColor;    // the light at sunrise and sunset
 vec3 horizonColor; // what far clouds fade into
 float packAir = 0.0; // over a pack: far clouds fade straight into the sky right behind them
+float sunGlare = 0.0; // over a pack: how much of the pack's glow around the sun covers this point
 
 #ifdef PACK_SKY
 // The pack's sky (SkyProbe): 16 x 9 regions of the screen, then a summary row (whole sky, upper half,
@@ -123,7 +124,7 @@ vec3 hueOf(vec3 c) {
     return c / max(max(c.r, c.g), max(c.b, 1.0e-3));
 }
 
-void packSky(vec4 clip) {
+void packSky(vec4 clip, vec3 pos) {
     float trust = texelFetch(SkyProbe, ivec2(0, 9), 0).a;
     if (trust <= 0.0) {
         return;
@@ -140,6 +141,14 @@ void packSky(vec4 clip) {
     glowColor = mix(glowColor, hueOf(lower), 0.7 * trust);
     horizonColor = mix(horizonColor, behind, trust);
     packAir = trust;
+    // The pack's bloom and glare around the sun (or moon) are already in its frame, on the sky and on
+    // the terrain: the clouds near that direction take the same glow, from the sky right behind them,
+    // instead of standing dark in front of it. Broad like a lens glow, strongest towards the light.
+    float toLight = max(dot(normalize(pos), LightDir.xyz), 0.0);
+    float glare = toLight * toLight;
+    glare *= glare;
+    glare *= glare;
+    sunGlare = trust * 0.8 * glare * smoothstep(-0.1, 0.05, LightDir.y);
 }
 #endif
 
@@ -227,7 +236,7 @@ void main() {
     glowColor = SunsetColor.rgb;
     horizonColor = FogColor.rgb;
     #ifdef PACK_SKY
-    packSky(gl_Position);
+    packSky(gl_Position, pos);
     #endif
     relativePos = pos;
     vertexDistance = fog_spherical_distance(pos);
@@ -311,5 +320,8 @@ void main() {
     if (!fogOff) {
         color = aerialPerspective(color, horizontal, hazeEnd, hazeMax);
     }
+    #ifdef PACK_SKY
+    color = mix(color, horizonColor, sunGlare);
+    #endif
     vertexColor = vec4(color, alpha);
 }
