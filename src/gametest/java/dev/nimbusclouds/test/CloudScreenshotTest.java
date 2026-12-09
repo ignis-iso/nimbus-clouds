@@ -27,6 +27,12 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			return;
 		}
 
+		// NIMBUS_FOCUS=readme: views of a normal world for the README, from a few places to pick from.
+		if ("readme".equals(System.getenv("NIMBUS_FOCUS"))) {
+			readmeShots(context);
+			return;
+		}
+
 		// NIMBUS_FOCUS=fog: the volumetric fog over a swamp, a river and a desert (a normal world too).
 		if ("fog".equals(System.getenv("NIMBUS_FOCUS"))) {
 			fogShots(context);
@@ -262,6 +268,62 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 	 * The volumetric fog in a normal world: a swamp and a river at dawn, at noon and at night, with the
 	 * fog on and off, a valley seen from above, and a desert at dawn, where there must be none.
 	 */
+	/**
+	 * The README's pictures: a normal world with everything on (shadows, fog, dry biomes), the same
+	 * views from four places so the best framed one can be picked. No chat on screen.
+	 */
+	private static void readmeShots(ClientGameTestContext context) {
+		try (TestSingleplayerContext world = context.worldBuilder()
+			.setUseConsistentSettings(false)
+			.adjustSettings(s -> {
+				s.setWorldType(s.getNormalPresetList().getFirst());
+				s.setSeed("nimbus-readme");
+				s.setAllowCommands(true);
+			})
+			.create()) {
+			world.getConnection().waitForChunksRender();
+			world.getServer().runCommand("gamerule advance_time false");
+			world.getServer().runCommand("gamerule send_command_feedback false");
+			world.getServer().runCommand("gamemode spectator @a");
+			world.getServer().runCommand("weather clear");
+			context.runOnClient(mc -> mc.options.renderDistance().set(12));
+			String[] biomes = {"plains", "forest", "meadow", "cherry_grove", "savanna"};
+			for (int p = 0; p < biomes.length; p++) {
+				String biome = biomes[p];
+				int[] place = world.getServer().computeOnServer(server -> {
+					var found = server.overworld().findClosestBiome3d(
+						b -> b.unwrapKey().map(k -> k.identifier().getPath().equals(biome)).orElse(false), net.minecraft.core.BlockPos.ZERO, 6400, 32, 64
+					);
+					return found == null ? null : new int[]{found.getFirst().getX(), found.getFirst().getZ()};
+				});
+				if (place == null) {
+					continue;
+				}
+
+				int x = place[0];
+				int z = place[1];
+				int ground = world.getServer().computeOnServer(server -> server.overworld()
+					.getChunk(x >> 4, z >> 4)
+					.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) + 1);
+				String at = x + " " + (ground + 14) + " " + z;
+				world.getServer().runCommand("tp @a " + x + " 230 " + z);
+				context.waitTicks(100);
+				readmeShot(context, world, "time 1000", "tp @a " + at + " -60 -6", "r" + p + "_dawn_ground");
+				readmeShot(context, world, "time 5000", "tp @a " + at + " -60 12", "r" + p + "_morning_ground");
+				readmeShot(context, world, "time 6000", "tp @a " + x + " 228 " + z + " -60 2", "r" + p + "_day_level");
+				readmeShot(context, world, "time 12000", "tp @a " + x + " 470 " + z + " 90 14", "r" + p + "_sunset_above");
+				readmeShot(context, world, "time 12000", "tp @a " + at + " 90 -4", "r" + p + "_sunset_ground");
+			}
+		}
+	}
+
+	private static void readmeShot(ClientGameTestContext context, TestSingleplayerContext world, String time, String tp, String name) {
+		world.getServer().runCommand(time.replace("time ", "time set "));
+		world.getServer().runCommand(tp);
+		context.waitTicks(160);
+		context.takeScreenshot(name);
+	}
+
 	private static void fogShots(ClientGameTestContext context) {
 		try (TestSingleplayerContext world = context.worldBuilder()
 			.setUseConsistentSettings(false)

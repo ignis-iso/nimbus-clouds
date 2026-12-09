@@ -2,8 +2,9 @@
 
 Mod de nuvens volumétricas para **Minecraft 26.3 e 26.4** com **Fabric** (um jar para cada versão). Só precisa estar no cliente: funciona em qualquer servidor, inclusive vanilla.
 
-![Dia, ao nível das nuvens](docs/screenshots/day_level.png)
-![Pôr do sol visto de cima](docs/screenshots/sunset_above.png)
+![Manhã num bosque de cerejeiras](docs/screenshots/day_level.png)
+![Névoa da manhã sobre uma floresta](docs/screenshots/morning_fog.png)
+![Pôr do sol visto de cima das nuvens](docs/screenshots/sunset_above.png)
 
 ## O que faz
 
