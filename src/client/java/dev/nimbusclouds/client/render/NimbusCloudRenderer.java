@@ -15,6 +15,7 @@ import dev.nimbusclouds.client.cloud.CloudShape;
 import dev.nimbusclouds.client.cloud.FlowGrid;
 import dev.nimbusclouds.client.cloud.RainShafts;
 import dev.nimbusclouds.client.compat.DistantHorizonsCompat;
+import dev.nimbusclouds.client.compat.FarViewCompat;
 import dev.nimbusclouds.client.compat.IrisCompat;
 import dev.nimbusclouds.client.compat.VoxyCompat;
 import dev.nimbusclouds.client.config.NimbusConfig;
@@ -23,6 +24,7 @@ import dev.nimbusclouds.client.climate.AridityGrid;
 import dev.nimbusclouds.client.climate.AridityMap;
 import dev.nimbusclouds.client.terrain.TerrainContext;
 import dev.nimbusclouds.client.terrain.TerrainGrid;
+import dev.nimbusclouds.client.terrain.GroundMap;
 import dev.nimbusclouds.client.terrain.TerrainHeightCache;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -108,6 +110,13 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 	 * their reach, before they fade out (wherever the camera is)...
 	 */
 	private static final double HORIZON_SINK = 40.0;
+	/**
+	 * With land drawn out to the horizon (Distant Horizons, Voxy, Sprez's Far View) the clouds stay
+	 * level over it, as over a real planet, where the deck only sinks a few blocks in 10 km: sinking
+	 * them would sink them behind and into the distant mountains. They sink as much as a planet of
+	 * this radius would make them (in blocks, the real Earth's), and vanish into the haze.
+	 */
+	private static final double PLANET_RADIUS = 6.4E6;
 	/** ...but never steeper than this, in blocks down per block out. */
 	private static final double MAX_SKY_SLOPE = 0.15;
 	/** Around the camera the clouds stay level out to this share of the horizon distance... */
@@ -320,16 +329,22 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			radiusBlocks /= 2;
 		}
 
-		// Distant clouds reach as far as Distant Horizons' or Voxy's terrain, or the configured distance.
-		int distant = Math.max(DistantHorizonsCompat.renderDistanceBlocks(), VoxyCompat.renderDistanceBlocks());
+		// Distant clouds reach as far as Distant Horizons', Voxy's or Far View's terrain, or the configured distance.
+		int distant = Math.max(Math.max(DistantHorizonsCompat.renderDistanceBlocks(), VoxyCompat.renderDistanceBlocks()), FarViewCompat.renderDistanceBlocks());
 		int farBlocks = config.farDistance <= 0 ? 0 : Math.min(MAX_FAR_BLOCKS, distant > 0 ? distant : config.farDistance);
 
 		boolean farActive = farBlocks >= radiusBlocks * 1.25;
 		// The land is looked up for dry biomes, and for where the rain seen from afar falls as snow.
 		AridityMap.INSTANCE.request(config.dryBiomes > 0.0 || config.distantRain ? Math.max(radiusBlocks, farBlocks) : 0);
-		// The low clouds' reach decides how round the sky is: their far edge sinks into the horizon.
+		// Clouds keep clear of the ground out to their farthest reach, also where nothing is loaded.
+		GroundMap.INSTANCE.request(config.terrainInteraction ? Math.max(radiusBlocks, farActive ? farBlocks : 0) : 0);
+		// The low clouds' reach decides how round the sky is: their far edge sinks into the horizon,
+		// unless the land itself goes on to the horizon (then they stay level over it).
 		double horizon = 0.7 * (farActive ? farBlocks : radiusBlocks);
-		double sink = Math.max(0.0, cloudBottom - level.getSeaLevel()) + HORIZON_SINK;
+		boolean landToHorizon = farActive && distant > 0 && !GroundMap.disabledForTests;
+		double sink = landToHorizon
+			? horizon * horizon / (2.0 * PLANET_RADIUS)
+			: Math.max(0.0, cloudBottom - level.getSeaLevel()) + HORIZON_SINK;
 		this.skyFlat = (float) (SKY_FLAT * horizon);
 		this.skySlope = (float) Math.min(MAX_SKY_SLOPE, sink / Math.max(1.0, ramp(horizon - this.skyFlat, this.skyFlat * SKY_KNEE)));
 		// Seen from above, the middle of the deck at the horizon distance is where the sky should meet the clouds.
@@ -894,7 +909,13 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				// Heights are copied here, on the render thread; the heavy terrain work happens on the worker.
 				boolean giant = this.kind == CloudKind.CUMULONIMBUS;
 				double terrainBlocks = radius * (double) shape.cellWidth() + TerrainContext.PART_WIDTH;
-				TerrainGrid terrainGrid = config.terrainInteraction && (this.kind == CloudKind.CUMULUS || giant) && !this.far
+				// The distant rings get the ground map, in cells about as wide as their voxels (resampled on the worker).
+				boolean reacts = config.terrainInteraction && (this.kind == CloudKind.CUMULUS || giant);
+				GroundMap.Grid ground = reacts && this.far ? GroundMap.INSTANCE.grid() : GroundMap.Grid.EMPTY;
+				int groundCell = Math.max(GroundMap.CELL, shape.cellWidth());
+				double camX = cameraPos.x;
+				double camZ = cameraPos.z;
+				TerrainGrid nearGrid = reacts && !this.far
 					? TerrainHeightCache.INSTANCE.snapshot(
 						cameraPos.x, cameraPos.z, giant ? Math.min(terrainBlocks, GIANT_TERRAIN_BLOCKS) : terrainBlocks, TERRAIN_FADE_IN_MILLIS
 					)
@@ -913,6 +934,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 				Aridity land = withRain && !dryLand.isEmpty() ? new Aridity(dryLand, windOffsetX, windOffsetZ, 0.0) : null;
 				this.pending = CompletableFuture.supplyAsync(() -> {
 					long start = System.nanoTime();
+					TerrainGrid terrainGrid = ground.isEmpty() ? nearGrid : ground.coarse(camX, camZ, terrainBlocks, groundCell);
 					TerrainContext terrain = terrainGrid.isEmpty()
 						? null
 						: TerrainContext.create(terrainGrid, windOffsetX, windOffsetZ, base, shape.thickness(), windX, windZ);
@@ -1584,6 +1606,8 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 			+ (m != null && m.flow() != null ? " " + m.flow().stats() : "")
 			+ (m != null && m.terrain() != null ? " terrain=" + m.terrain().describe() : " terrain=none")
 			+ " " + AridityMap.INSTANCE.grid().describe() + (m != null && m.aridity() != null ? " meshDry" : "")
+			+ " " + GroundMap.INSTANCE.grid().describe() + " farView=" + FarViewCompat.renderDistanceBlocks()
+			+ String.format(Locale.ROOT, " skySlope=%.4f skyFlat=%.0f", this.skySlope, this.skyFlat)
 			+ " buildMs=" + low.lastBuildMillis + " shadows=" + this.shadows.describe() + " lastPrepare=" + this.lastPrepareInfo;
 	}
 

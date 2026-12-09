@@ -25,6 +25,8 @@ public final class NimbusCloudsClient implements ClientModInitializer {
 		// Clouds read terrain heights from what the client has loaded (see TerrainHeightCache).
 		ClientChunkEvents.CHUNK_LOAD.register(TerrainHeightCache.INSTANCE::onChunkLoad);
 		ClientTickEvents.END_CLIENT_TICK.register(TerrainHeightCache.INSTANCE::onEndTick);
+		// ...and, in singleplayer, from the generator (or Sprez's Far View) where nothing is loaded (see GroundMap).
+		ClientTickEvents.END_CLIENT_TICK.register(dev.nimbusclouds.client.terrain.GroundMap.INSTANCE::onEndTick);
 		// Clouds thin out over dry biomes (see AridityMap).
 		ClientChunkEvents.CHUNK_LOAD.register(AridityMap.INSTANCE::onChunkLoad);
 		ClientTickEvents.END_CLIENT_TICK.register(AridityMap.INSTANCE::onEndTick);

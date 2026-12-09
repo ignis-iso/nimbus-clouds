@@ -103,7 +103,9 @@ public final class TerrainHeightCache {
 
 		long key = ChunkPos.pack(chunk.getPos().x(), chunk.getPos().z());
 		long now = System.currentTimeMillis();
-		float from = max - NEW_CHUNK_DROP;
+		// A chunk the ground map already knew eases from there; one nobody knew rises from below.
+		float known = GroundMap.INSTANCE.grid().max(chunk.getPos().x() * 16, chunk.getPos().z() * 16, 16);
+		float from = known > TerrainGrid.UNKNOWN ? known : max - NEW_CHUNK_DROP;
 		Entry old = this.chunks.getAndMoveToLast(key);
 		if (old != null) {
 			if (Arrays.equals(old.cells(), cells)) {
@@ -137,10 +139,22 @@ public final class TerrainHeightCache {
 		Arrays.fill(heights, TerrainGrid.UNKNOWN);
 		long now = System.currentTimeMillis();
 		boolean any = false;
+		GroundMap.Grid ground = GroundMap.INSTANCE.grid();
 		for (int cj = 0; cj < chunkSide; cj++) {
 			for (int ci = 0; ci < chunkSide; ci++) {
 				Entry entry = this.chunks.get(ChunkPos.pack(chunkX + ci, chunkZ + cj));
 				if (entry == null) {
+					// Never loaded: the ground map's height, where it has one.
+					if (!ground.isEmpty()) {
+						for (int c = 0; c < 16; c++) {
+							float h = ground.at((chunkX + ci) * 16 + (c & 3) * 4 + 2, (chunkZ + cj) * 16 + (c >> 2) * 4 + 2);
+							if (h > TerrainGrid.UNKNOWN) {
+								heights[ci * 4 + (c & 3) + (cj * 4 + (c >> 2)) * side] = h;
+								any = true;
+							}
+						}
+					}
+
 					continue;
 				}
 
