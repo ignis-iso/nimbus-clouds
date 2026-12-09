@@ -96,6 +96,22 @@ float skyDrop(vec2 xz) {
     return Planet.x * (d <= 0.0 ? 0.0 : d < knee ? d * d / (2.0 * knee) : d - 0.5 * knee);
 }
 
+// Aerial perspective. Between the eye and a far cloud the air scatters light towards the eye: it
+// lifts the dark parts (storm bases do not stay black kilometres away) and tints everything with the
+// blue of the sky, building up exponentially from a few hundred blocks out, as real air does. Towards
+// the end of the reach the colour of the horizon takes over. Less blue at sunrise and sunset, when
+// the horizon glows. hazeMax: how far it goes at most (giant storms stand out a little more).
+vec3 aerialPerspective(vec3 color, float horizontal, float hazeEnd, float hazeMax) {
+    float luminance = dot(FogColor.rgb, vec3(0.299, 0.587, 0.114));
+    // The sky's hue at the horizon's brightness: blue by day, deep blue at night, never brighter than the horizon.
+    vec3 hue = SkyTint.rgb / max(dot(SkyTint.rgb, vec3(0.299, 0.587, 0.114)), 0.05);
+    vec3 air = mix(FogColor.rgb, clamp(hue * luminance, 0.0, 1.0), 0.55 * (1.0 - 0.7 * SunsetColor.w));
+    float scattered = 1.0 - exp(-horizontal / 1600.0);
+    float horizon = smoothstep(hazeEnd * 0.25, hazeEnd, horizontal);
+    vec3 inscatter = mix(air, FogColor.rgb, horizon);
+    return mix(color, inscatter, hazeMax * max(0.75 * scattered, horizon));
+}
+
 void main() {
     int quadVertex = gl_VertexIndex % 4;
     int base = (gl_VertexIndex / 4) * 2;
@@ -208,7 +224,8 @@ void main() {
 
     color *= 1.0 + detail * (0.04 * variation - 0.02);
 
-    color *= mix(vec3(1.0), vec3(0.40, 0.42, 0.48), storm);
+    // A storm's dark base loses some of its depth with distance: the air in between lights it up.
+    color *= mix(vec3(1.0), vec3(0.40, 0.42, 0.48), storm * (1.0 - 0.6 * smoothstep(300.0, 2500.0, horizontal)));
 
     float alpha = clamp(CloudColor.a * 1.3, 0.0, 1.0) * CloudOffset.w;
     if (change != 0) {
@@ -230,9 +247,12 @@ void main() {
     // Vanilla's cloud colour darkens at dusk; the upper levels are still in sunlight then.
     vec3 dayLight = mix(CloudColor.rgb, max(CloudColor.rgb, vec3(0.9)), LayerStyle.y * clamp(SunsetColor.w * 1.5, 0.0, 1.0));
     color = clamp(color * dayLight, 0.0, 1.0);
-    // Aerial perspective: far clouds sink into the colour of the horizon instead of turning see-through.
-    // Giant storms stand out from far away, as they do over the plains on a summer evening.
-    float hazeMax = LayerStyle.w > 3.5 ? 0.55 : 0.8;
-    color = mix(color, FogColor.rgb, fogOff ? 0.0 : hazeMax * smoothstep(hazeEnd * 0.12, hazeEnd, horizontal));
+    // Aerial perspective: far clouds turn bluish and sink into the colour of the horizon instead of
+    // turning see-through. Giant storms stand out a little more from far away, as they do over the
+    // plains on a summer evening.
+    float hazeMax = LayerStyle.w > 3.5 ? 0.72 : 0.85;
+    if (!fogOff) {
+        color = aerialPerspective(color, horizontal, hazeEnd, hazeMax);
+    }
     vertexColor = vec4(color, alpha);
 }

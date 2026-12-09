@@ -62,6 +62,22 @@ float noise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Aerial perspective. Between the eye and a far cloud the air scatters light towards the eye: it
+// lifts the dark parts (storm bases do not stay black kilometres away) and tints everything with the
+// blue of the sky, building up exponentially from a few hundred blocks out, as real air does. Towards
+// the end of the reach the colour of the horizon takes over. Less blue at sunrise and sunset, when
+// the horizon glows. hazeMax: how far it goes at most (giant storms stand out a little more).
+vec3 aerialPerspective(vec3 color, float horizontal, float hazeEnd, float hazeMax) {
+    float luminance = dot(FogColor.rgb, vec3(0.299, 0.587, 0.114));
+    // The sky's hue at the horizon's brightness: blue by day, deep blue at night, never brighter than the horizon.
+    vec3 hue = SkyTint.rgb / max(dot(SkyTint.rgb, vec3(0.299, 0.587, 0.114)), 0.05);
+    vec3 air = mix(FogColor.rgb, clamp(hue * luminance, 0.0, 1.0), 0.55 * (1.0 - 0.7 * SunsetColor.w));
+    float scattered = 1.0 - exp(-horizontal / 1600.0);
+    float horizon = smoothstep(hazeEnd * 0.25, hazeEnd, horizontal);
+    vec3 inscatter = mix(air, FogColor.rgb, horizon);
+    return mix(color, inscatter, hazeMax * max(0.75 * scattered, horizon));
+}
+
 void main() {
     // Rain stops at the ground and on roofs: none falls inside a building or a mountain.
     if (belowTerrain(relativePos, TerrainCut, 0.0)) {
@@ -119,7 +135,7 @@ void main() {
     // Far away the rain sinks into the haze of the horizon along with its cloud.
     float haze = smoothstep(hazeEnd * 0.12, hazeEnd, horizontal);
     alpha = clamp(alpha * RainStyle.x * (1.0 - 0.5 * haze), 0.0, 1.0);
-    vec3 color = fogOff ? vertexColor.rgb : mix(vertexColor.rgb, FogColor.rgb, 0.8 * haze);
+    vec3 color = fogOff ? vertexColor.rgb : aerialPerspective(vertexColor.rgb, horizontal, hazeEnd, 0.85);
     vec4 result = vec4(color, alpha);
 
     fragColor = result;

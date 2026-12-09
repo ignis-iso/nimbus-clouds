@@ -285,7 +285,15 @@ public final class LocalWeather {
 	/**
 	 * Drops the rain columns with no rain cloud over them, or thinned out by light rain, cuts the rest at
 	 * the cloud base, and gives heavy rain a second sheet of drops (offset, so they fall between the first).
+	 * <p>
+	 * Vanilla draws every rain column with the same slice of the rain texture, which has empty strips
+	 * (one right in its middle): the columns lined up with the camera then join their empty strips into
+	 * long straight lanes without a drop, plain to see when looking up. Each column here starts the
+	 * texture at its own place across it, so the gaps fall in different places.
 	 */
+	/** Tests only: keep vanilla's single texture slice, to compare. */
+	public static boolean alignedRainTexture = false;
+
 	public static void filter(ClientLevel level, List<WeatherEffectRenderer.ColumnInstance> columns, boolean snow) {
 		if (!NimbusCloudRenderer.enabled() || columns.isEmpty()) {
 			return;
@@ -302,8 +310,9 @@ public final class LocalWeather {
 				continue;
 			}
 
-			if (top != c.topY()) {
-				c = new WeatherEffectRenderer.ColumnInstance(c.x(), c.z(), c.bottomY(), top, c.uOffset(), c.vOffset(), c.lightCoords());
+			float u = snow || alignedRainTexture ? c.uOffset() : columnHash(c.x(), c.z(), 3);
+			if (top != c.topY() || u != c.uOffset()) {
+				c = new WeatherEffectRenderer.ColumnInstance(c.x(), c.z(), c.bottomY(), top, u, c.vOffset(), c.lightCoords());
 				it.set(c);
 			}
 
@@ -314,7 +323,7 @@ public final class LocalWeather {
 
 				float phase = 0.35F + 0.3F * columnHash(c.x(), c.z(), 2);
 				extra.add(new WeatherEffectRenderer.ColumnInstance(
-					c.x(), c.z(), c.bottomY(), c.topY(), snow ? c.uOffset() + phase : c.uOffset(), c.vOffset() + phase, c.lightCoords()
+					c.x(), c.z(), c.bottomY(), c.topY(), c.uOffset() + phase, c.vOffset() + phase, c.lightCoords()
 				));
 			}
 		}

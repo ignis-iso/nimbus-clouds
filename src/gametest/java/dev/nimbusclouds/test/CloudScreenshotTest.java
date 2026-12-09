@@ -363,6 +363,13 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				world.getServer().runCommand("weather thunder");
 				context.waitTicks(300);
 				precipShot(context, world, "time set 6000", tp, "p3_thunder");
+				// Looking straight up into the rain: vanilla's columns all draw the same slice of the rain
+				// texture and line its empty strips up into lanes without a drop.
+				String up = groundTp(context, world, plains[0], plains[1], 2, " -60 -90");
+				precipShot(context, world, "time set 6000", up, "p3_thunder_up");
+				context.runOnClient(mc -> dev.nimbusclouds.client.weather.LocalWeather.alignedRainTexture = true);
+				precipShot(context, world, "time set 6000", up, "p3_thunder_up_aligned");
+				context.runOnClient(mc -> dev.nimbusclouds.client.weather.LocalWeather.alignedRainTexture = false);
 			}
 
 			// Snow in a cold biome: steady, then a blizzard; from afar, snow curtains under the showers.
