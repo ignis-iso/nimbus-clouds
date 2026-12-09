@@ -67,6 +67,8 @@ public final class LocalWeather {
 			}
 		}
 
+		// A dry overcast spell does not rain, whatever the towers in it look like.
+		target *= 1.0F - WeatherTransition.calm(1.0F);
 		localRain += (target - localRain) * 0.05F;
 		if (localRain < 0.001F) {
 			localRain = 0.0F;
@@ -127,7 +129,7 @@ public final class LocalWeather {
 	 * storm cells pour by how deep they are.
 	 */
 	public static float intensityAt(ClientLevel level, int x, int z) {
-		float cloud = on() ? NimbusCloudRenderer.cloudRainAt(x + 0.5, z + 0.5) : 0.0F;
+		float cloud = on() ? NimbusCloudRenderer.cloudRainAt(x + 0.5, z + 0.5) * (1.0F - WeatherTransition.calm(1.0F)) : 0.0F;
 		float server = level.getRainLevel(1.0F);
 		if (server > GLOBAL_RAIN || !on() && server > 0.0F) {
 			float base = 0.45F + 0.35F * level.getThunderLevel(1.0F);
@@ -239,7 +241,7 @@ public final class LocalWeather {
 			return 1.0F;
 		}
 
-		return NimbusCloudRenderer.cloudRainAt(x + 0.5, z + 0.5);
+		return NimbusCloudRenderer.cloudRainAt(x + 0.5, z + 0.5) * (1.0F - WeatherTransition.calm(1.0F));
 	}
 
 	/** Share of the columns that get rain at this strength: a third or so in a drizzle, all of them from heavy rain on. */

@@ -21,6 +21,16 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 				net.minecraft.client.renderer.fog.FogRenderer.toggleFog();
 			}
 		});
+		// The weather as the server sends it, and no overcast spells, so the scenes stay comparable;
+		// NIMBUS_FOCUS=weather turns both on for itself.
+		setFlag(context, "smoothWeather", false);
+		setConfig(context, "overcastDays", 0.0);
+		// NIMBUS_FOCUS=weather: rain coming in and clearing up, and an overcast sky.
+		if ("weather".equals(System.getenv("NIMBUS_FOCUS")) || "lightning".equals(System.getenv("NIMBUS_FOCUS"))) {
+			weatherShots(context);
+			return;
+		}
+
 		// NIMBUS_FOCUS=dry needs real biomes: it makes its own (normal) world.
 		if ("dry".equals(System.getenv("NIMBUS_FOCUS"))) {
 			dryShots(context);
@@ -646,6 +656,130 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		int ground = world.getServer().computeOnServer(server ->
 			server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z));
 		return "tp @a " + x + " " + (ground + above) + " " + z + look;
+	}
+
+	private static void weatherShots(ClientGameTestContext context) {
+		try (TestSingleplayerContext world = context.worldBuilder()
+			.setUseConsistentSettings(false)
+			.adjustSettings(s -> {
+				s.setWorldType(s.getNormalPresetList().getFirst());
+				s.setSeed("nimbus-precip");
+				s.setAllowCommands(true);
+			})
+			.create()) {
+			world.getConnection().waitForChunksRender();
+			world.getServer().runCommand("gamerule advance_time false");
+			world.getServer().runCommand("gamerule send_command_feedback false");
+			world.getServer().runCommand("gamemode spectator @a");
+			world.getServer().runCommand("weather clear");
+			world.getServer().runCommand("time set 6000");
+			context.runOnClient(mc -> mc.options.renderDistance().set(12));
+			setProfiling(context, true);
+			setFlag(context, "smoothWeather", true);
+			int[] plains = findBiome(world, "plains");
+			int x = plains == null ? 0 : plains[0];
+			int z = plains == null ? 0 : plains[1];
+			String tp = groundTp(context, world, x, z, 2, " -60 -8");
+			world.getServer().runCommand(tp);
+			context.waitTicks(300);
+			weatherShot(context, "w0_clear");
+			if (!"lightning".equals(System.getenv("NIMBUS_FOCUS"))) {
+				transitionShots(context, world, x, z, tp);
+			}
+
+			lightningShots(context, world);
+			setProfiling(context, false);
+		}
+	}
+
+	/** Overcast spells and the rain coming and going, with the gradual weather changes. */
+	private static void transitionShots(ClientGameTestContext context, TestSingleplayerContext world, int x, int z, String tp) {
+		// An overcast spell, and back.
+		setConfig(context, "overcastDays", 1.0);
+		context.waitTicks(1300);
+		weatherShot(context, "w1_overcast");
+		world.getServer().runCommand(groundTp(context, world, x, z, 2, " -60 -60"));
+		context.waitTicks(60);
+		weatherShot(context, "w1_overcast_up");
+		world.getServer().runCommand(tp);
+		setConfig(context, "overcastDays", 0.0);
+		context.waitTicks(1300);
+		weatherShot(context, "w2_clear_again");
+
+		// The server starts the rain: the clouds come in first, then the rain.
+		world.getServer().runCommand("weather rain");
+		int[] in = {0, 200, 400, 600, 900, 1200, 1800};
+		int at = 0;
+		for (int t : in) {
+			context.waitTicks(Math.max(1, t - at));
+			at = t;
+			weatherShot(context, String.format("w3_rain_%03ds", t / 20));
+		}
+
+		// ...and stops it: the rain goes first, the clouds break up after.
+		world.getServer().runCommand("weather clear");
+		int[] out = {0, 200, 400, 800, 1600, 2800};
+		at = 0;
+		for (int t : out) {
+			context.waitTicks(Math.max(1, t - at));
+			at = t;
+			weatherShot(context, String.format("w4_clear_%03ds", t / 20));
+		}
+	}
+
+	/** Lightning inside the clouds. */
+	private static void lightningShots(ClientGameTestContext context, TestSingleplayerContext world) {
+		// Lightning inside the clouds: a strong flash held still in front of the camera, by night and
+		// by day in a thunderstorm (both should show), and by day in fair weather (it should not).
+		setFlag(context, "smoothWeather", false);
+		world.getServer().runCommand("weather thunder");
+		context.waitTicks(200);
+		flashShots(context, world, "time set 18000", "w5_night_thunder", 1.4F);
+		flashShots(context, world, "time set 18000", "w5_night_thunder_weak", 0.5F);
+		flashShots(context, world, "time set 6000", "w6_noon_thunder", 1.4F);
+		world.getServer().runCommand("weather clear");
+		setConfig(context, "stormFrequency", 1.0);
+		context.waitTicks(300);
+		flashShots(context, world, "time set 6000", "w7_noon_fair", 1.4F);
+		flashShots(context, world, "time set 18000", "w8_night_fair", 1.4F);
+		setConfig(context, "stormFrequency", 0.35);
+	}
+
+	/** The view without and with a strong flash 300 blocks ahead, in the clouds. */
+	private static void flashShots(ClientGameTestContext context, TestSingleplayerContext world, String time, String name, float strength) {
+		world.getServer().runCommand(time);
+		context.waitTicks(100);
+		weatherShot(context, name + "_dark");
+		context.runOnClient(mc -> {
+			var camera = mc.gameRenderer.mainCamera();
+			double yaw = Math.toRadians(mc.player.getYRot());
+			double x = camera.position().x - Math.sin(yaw) * 300.0;
+			double z = camera.position().z + Math.cos(yaw) * 300.0;
+			double y = dev.nimbusclouds.client.render.NimbusCloudRenderer.deckBottomY() + 30.0;
+			dev.nimbusclouds.client.weather.Lightning.holdForTests = true;
+			dev.nimbusclouds.client.weather.Lightning.clearForTests();
+			dev.nimbusclouds.client.weather.Lightning.strike(mc, x, y, z, strength);
+		});
+		context.waitTicks(5);
+		weatherShot(context, name + "_flash");
+		context.runOnClient(mc -> {
+			dev.nimbusclouds.client.weather.Lightning.clearForTests();
+			dev.nimbusclouds.client.weather.Lightning.holdForTests = false;
+		});
+	}
+
+	private static void weatherShot(ClientGameTestContext context, String name) {
+		context.takeScreenshot(name);
+		context.runOnClient(mc -> {
+			String weather;
+			try {
+				weather = (String) Class.forName("dev.nimbusclouds.client.weather.WeatherTransition").getMethod("describe").invoke(null);
+			} catch (ReflectiveOperationException e) {
+				weather = "unavailable: " + e;
+			}
+
+			System.out.println("[NimbusTest] " + name + " " + weather + " vanillaRain=" + mc.level.getRainLevel(1.0F) + " " + rendererState());
+		});
 	}
 
 	private static void precipShot(ClientGameTestContext context, TestSingleplayerContext world, String time, String tp, String name) {

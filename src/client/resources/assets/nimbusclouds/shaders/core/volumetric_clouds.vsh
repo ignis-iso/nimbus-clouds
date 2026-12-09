@@ -21,6 +21,7 @@ layout(std140) uniform CloudInfo {
     vec4 TerrainCut;   // terrain heights (CloudTerrain): xy corner of the grid relative to the camera, z camera y, w cells per side (0 = none)
     ivec4 StormGrid;   // grids over the column corners, y corners per side: x byte offset of the storm darkening, z of where the previous mesh left each corner (-1 = none)
     vec4 Planet;       // x: slope of the sky cone, yz: the mesh's centre cell, w: radius kept level around the camera
+    vec4 Flashes[4];   // lightning inside the clouds: xyz where, relative to the camera; w how much it outshines the daylight (0 = none)
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -313,6 +314,19 @@ void main() {
     // Vanilla's cloud colour darkens at dusk; the upper levels are still in sunlight then.
     vec3 dayLight = mix(CloudColor.rgb, max(CloudColor.rgb, vec3(0.9)), LayerStyle.y * clamp(SunsetColor.w * 1.5, 0.0, 1.0));
     color = clamp(color * dayLight, 0.0, 1.0);
+    // Lightning lights the cloud from within: a bright core around the flash in a wide, faint glow
+    // (the light scattering through the cloud, so every face of it alike).
+    float flash = 0.0;
+    for (int i = 0; i < 4; i++) {
+        if (Flashes[i].w > 0.0) {
+            vec3 d = pos - Flashes[i].xyz;
+            float r2 = dot(d, d);
+            float spread = 0.7 * exp(-r2 / (120.0 * 120.0)) + 0.3 * exp(-r2 / (420.0 * 420.0));
+            flash += Flashes[i].w * spread;
+        }
+    }
+    // Bluish white, brightening towards white without a hard edge where it would saturate.
+    color = vec3(1.0) - (vec3(1.0) - color) * exp(-vec3(0.80, 0.84, 1.0) * flash * 1.6);
     // Aerial perspective: far clouds turn bluish and sink into the colour of the horizon instead of
     // turning see-through. Giant storms stand out a little more from far away, as they do over the
     // plains on a summer evening.
