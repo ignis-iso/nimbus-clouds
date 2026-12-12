@@ -89,8 +89,11 @@ final class IrisShots {
 				.getChunk(x >> 4, z >> 4)
 				.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) + 1);
 			world.getServer().runCommand("tp @a " + x + " " + (ground + 30) + " " + z);
-			// Sodium draws the chunks: the test API cannot tell when they are done, so give them time.
-			context.waitTicks(300);
+			// Sodium draws the chunks: the test API cannot tell when they are done, so give them time
+			// (and Distant Horizons or Voxy their distant terrain past the render distance).
+			boolean lods = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("distanthorizons")
+				|| net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("voxy");
+			context.waitTicks(lods ? 1800 : 300);
 
 			// Without a pack first: the reference look.
 			scenes(context, world, x, z, ground, "vanilla");
@@ -109,6 +112,31 @@ final class IrisShots {
 	}
 
 	private static void scenes(ClientGameTestContext context, TestSingleplayerContext world, int x, int z, int ground, String label) {
+		// NIMBUS_IRIS_SCENES=diag: only the look over the distant terrain from high up, each part of Nimbus
+		// switched off in turn (to tell which draws what), and the sky overhead around the sun.
+		if ("diag".equals(System.getenv("NIMBUS_IRIS_SCENES"))) {
+			String high = "tp @a " + x + " " + (ground + 110) + " " + z + " -60 28";
+			String up = "tp @a " + x + " " + (ground + 2) + " " + z + " 0 -55";
+			// Rain over the distant terrain, from high up, with and without the distant rain.
+			shot(context, world, "time set 6000", "weather rain", high, label + "_high_rain");
+			setFlag(context, "distantRain", false);
+			shot(context, world, "time set 6000", "weather rain", high, label + "_high_rain_no_distantRain");
+			setFlag(context, "distantRain", true);
+			world.getServer().runCommand("weather clear");
+			// The setting sun behind the clouds.
+			String west = "tp @a " + x + " " + (ground + 2) + " " + z + " 90 -12";
+			shot(context, world, "time set 12300", "weather clear", west, label + "_sunset_sun");
+			setFlag(context, "enabled", false);
+			shot(context, world, "time set 12300", "weather clear", west, label + "_sunset_sun_off");
+			setFlag(context, "enabled", true);
+			// Noon, the sun high in the south (looking up through the clouds towards it).
+			shot(context, world, "time set 5000", "weather clear", up, label + "_up");
+			setFlag(context, "enabled", false);
+			shot(context, world, "time set 5000", "weather clear", up, label + "_up_off");
+			setFlag(context, "enabled", true);
+			return;
+		}
+
 		String eye = x + " " + (ground + 2) + " " + z;
 		shot(context, world, "time set 6000", "weather clear", "tp @a " + eye + " -60 -22", label + "_noon");
 		shot(context, world, "time set 12000", "weather clear", "tp @a " + eye + " 90 -8", label + "_sunset");
@@ -116,6 +144,13 @@ final class IrisShots {
 		shot(context, world, "time set 18000", "weather clear", "tp @a " + eye + " -60 -22", label + "_night");
 		shot(context, world, "time set 6000", "weather rain", "tp @a " + eye + " -60 -12", label + "_rain");
 		shot(context, world, "time set 6000", "weather clear", "tp @a " + x + " 470 " + z + " -60 18", label + "_above");
+		// Level with the horizon, a little above the ground: the distant clouds sink behind the distant
+		// terrain (Distant Horizons' or Voxy's, past the render distance), never in front of it.
+		String horizon = "tp @a " + x + " " + (ground + 25) + " " + z + " -60 2";
+		shot(context, world, "time set 6000", "weather clear", horizon, label + "_horizon");
+		setFlag(context, "enabled", false);
+		shot(context, world, "time set 6000", "weather clear", horizon, label + "_horizon_off");
+		setFlag(context, "enabled", true);
 		// The ground under the clouds (their shadows) and a valley at dawn (the volumetric fog).
 		shot(context, world, "time set 5000", "weather clear", "tp @a " + x + " " + (ground + 40) + " " + z + " -60 30", label + "_shadows");
 		// The very next frames: nothing may flicker from one frame to the next (compare the three shots).

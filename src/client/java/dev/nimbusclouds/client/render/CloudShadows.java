@@ -65,7 +65,7 @@ final class CloudShadows implements AutoCloseable {
 	private static final float[] BLUR = {1.0F / 9.0F, 2.0F / 9.0F, 3.0F / 9.0F, 2.0F / 9.0F, 1.0F / 9.0F};
 	private static final int USAGE_UBO = 2 | 128;
 	private static final int USAGE_TEXEL = 2 | 256;
-	private static final int UBO_SIZE = 6 * 16;
+	private static final int UBO_SIZE = 11 * 16;
 
 	/**
 	 * One level of clouds, as the renderer drew it this frame.
@@ -106,6 +106,13 @@ final class CloudShadows implements AutoCloseable {
 		@Nullable CompletableFuture<ShadowMap> pending;
 		@Nullable ShadowMap map;
 		@Nullable MappableRingBuffer buffer;
+		/**
+		 * The map before {@link #map}, still on the GPU: the shader fades from it to the new one over a
+		 * rebuild interval, so the shadows glide on instead of stepping a few times a second.
+		 */
+		@Nullable ShadowMap previousMap;
+		@Nullable MappableRingBuffer previousBuffer;
+		long uploadNanos;
 		long lastRequestNanos;
 		volatile long buildMicros;
 
@@ -157,28 +164,52 @@ final class CloudShadows implements AutoCloseable {
 		}
 
 		private void upload(ShadowMap map) {
+			// The two buffers take turns: the one written now held the map before the previous one.
+			MappableRingBuffer spare = this.previousBuffer;
+			this.previousBuffer = this.buffer;
+			this.previousMap = this.map;
 			int bytes = map.side() * map.side();
-			if (this.buffer != null && this.buffer.size() < bytes) {
-				this.buffer.close();
-				this.buffer = null;
+			if (spare != null && spare.size() < bytes) {
+				spare.close();
+				spare = null;
 			}
 
-			if (this.buffer == null) {
-				this.buffer = new MappableRingBuffer(() -> "Nimbus cloud shadows (" + this.name + ")", USAGE_TEXEL, bytes);
+			if (spare == null) {
+				spare = new MappableRingBuffer(() -> "Nimbus cloud shadows (" + this.name + ")", USAGE_TEXEL, bytes);
 			}
 
-			this.buffer.rotate();
-			try (GpuBufferSlice.MappedView view = this.buffer.currentBuffer().map(false, true)) {
+			spare.rotate();
+			try (GpuBufferSlice.MappedView view = spare.currentBuffer().map(false, true)) {
 				ByteBuffer data = view.data();
 				data.put(map.shade(), 0, bytes);
 			}
 
+			this.buffer = spare;
 			this.map = map;
+			this.uploadNanos = System.nanoTime();
+		}
+
+		/** How far the fade from the previous map to the current one has come, 0..1 (1: no previous map). */
+		float blend() {
+			if (this.previousMap == null || this.previousBuffer == null) {
+				return 1.0F;
+			}
+
+			float t = (System.nanoTime() - this.uploadNanos) / (float) this.rebuildNanos;
+			return Math.max(0.0F, Math.min(1.0F, t));
 		}
 
 		/** The shader's vector for this map: corner relative to the camera (moved with the wind since the build), texel size, side (0 = none). */
 		float[] uniform(double cameraX, double cameraZ, double driftX, double driftZ) {
-			ShadowMap map = this.map;
+			return uniform(this.map, cameraX, cameraZ, driftX, driftZ);
+		}
+
+		/** The same for the previous map (side 0 once the fade is over or without one). */
+		float[] previousUniform(double cameraX, double cameraZ, double driftX, double driftZ) {
+			return this.blend() >= 1.0F ? new float[4] : uniform(this.previousMap, cameraX, cameraZ, driftX, driftZ);
+		}
+
+		private static float[] uniform(@Nullable ShadowMap map, double cameraX, double cameraZ, double driftX, double driftZ) {
 			if (map == null) {
 				return new float[4];
 			}
@@ -201,13 +232,23 @@ final class CloudShadows implements AutoCloseable {
 			}
 
 			this.map = null;
+			this.previousMap = null;
 			this.lastRequestNanos = 0L;
 			if (this.buffer != null) {
 				this.buffer.close();
 				this.buffer = null;
 			}
+
+			if (this.previousBuffer != null) {
+				this.previousBuffer.close();
+				this.previousBuffer = null;
+			}
 		}
 	}
+
+	/** How strongly the game's light map adds sky and block light this frame (it adds them, then clips at full). */
+	static volatile float lightmapSky = 1.0F;
+	static volatile float lightmapBlock = 1.4F;
 
 	private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
 		Thread thread = new Thread(runnable, "Nimbus cloud shadows");
@@ -215,6 +256,10 @@ final class CloudShadows implements AutoCloseable {
 		thread.setPriority(Thread.MIN_PRIORITY);
 		return thread;
 	});
+	/** Where each block column is open to the sky: only there do the shadows fall (see SkyHeights). */
+	private final SkyHeights skyHeights = new SkyHeights();
+	/** The game's sky and block light around the camera: the shadow takes away only the sky's share (see LightVolume). */
+	private final LightVolume lightVolume = new LightVolume();
 	private final Level near = new Level("near", NEAR_REBUILD_NANOS);
 	private final Level far = new Level("far", FAR_REBUILD_NANOS);
 	/** Debugging aid: GPU time of the pass over the game's picture and over Distant Horizons'. */
@@ -279,6 +324,8 @@ final class CloudShadows implements AutoCloseable {
 			return;
 		}
 
+		this.skyHeights.update(camera, viewBlocks);
+		this.lightVolume.update(camera);
 		int nearSide = sideFor(viewBlocks, NEAR_TEXEL);
 		this.near.request(nearSources, planeY, dirX, dirY, dirZ, camera, driftX, driftZ, nearSide, NEAR_TEXEL);
 		// The coarse map only where the fine one does not reach: Voxy's or Distant Horizons' terrain.
@@ -316,17 +363,19 @@ final class CloudShadows implements AutoCloseable {
 	/**
 	 * Darkens what has been drawn so far into the game's picture under the clouds: once per frame, after
 	 * the opaque world and before what should not be shaded (with improved transparency), or at the end.
+	 * Returns whether shadows were drawn.
 	 */
-	void render(RenderTarget target, GpuBuffer terrainHeights) {
+	boolean render(RenderTarget target, GpuBuffer terrainHeights) {
 		GpuTextureView depth = target.getDepthTextureView();
 		if (!this.drawPending || depth == null) {
-			return;
+			return false;
 		}
 
 		this.drawPending = false;
 		Vec3 camera = net.minecraft.client.Minecraft.getInstance().gameRenderer.mainCamera().position();
 		boolean zeroToOne = RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();
 		this.draw(target.getColorTextureView(), depth, camera, null, RenderSystem.getModelViewMatrixCopy(), zeroToOne, 1.0F, true, terrainHeights);
+		return true;
 	}
 
 	/**
@@ -376,6 +425,10 @@ final class CloudShadows implements AutoCloseable {
 
 		float[] nearMap = this.near.uniform(camera.x, camera.z, this.driftX, this.driftZ);
 		float[] farMap = this.far.uniform(camera.x, camera.z, this.driftX, this.driftZ);
+		float[] nearBefore = this.near.previousUniform(camera.x, camera.z, this.driftX, this.driftZ);
+		float[] farBefore = this.far.previousUniform(camera.x, camera.z, this.driftX, this.driftZ);
+		float[] sky = this.skyHeights.uniform(camera);
+		float[] lightBox = this.lightVolume.uniform(camera);
 		// The camera's height from the last prepare: what moved since then is a frame's worth at most.
 		float planeY = (float) (map.planeY() - this.cameraY);
 		this.ubo.rotate();
@@ -387,7 +440,12 @@ final class CloudShadows implements AutoCloseable {
 				// Nothing at or above the cloud base is shaded: that is the clouds themselves.
 				.putVec4(planeY, planeY - 2.0F, this.skySlope, this.skyFlat)
 				.putVec4(this.terrain[0], this.terrain[1], this.terrain[2], this.terrain[3])
-				.putVec4(zeroToOne ? 1.0F : 0.0F, emptyDepth, vanillaFog ? 1.0F : 0.0F, 0.0F);
+				.putVec4(zeroToOne ? 1.0F : 0.0F, emptyDepth, vanillaFog ? 1.0F : 0.0F, 0.0F)
+				.putVec4(nearBefore[0], nearBefore[1], nearBefore[2], nearBefore[3])
+				.putVec4(farBefore[0], farBefore[1], farBefore[2], farBefore[3])
+				.putVec4(this.near.blend(), this.far.blend(), lightmapSky, lightmapBlock)
+				.putVec4(sky[0], sky[1], sky[2], sky[3])
+				.putVec4(lightBox[0], lightBox[1], lightBox[2], lightBox[3]);
 		}
 
 		GpuBuffer projectionBuffer = null;
@@ -421,6 +479,11 @@ final class CloudShadows implements AutoCloseable {
 			renderPass.setUniform("CloudShadowInfo", this.ubo.currentBuffer());
 			renderPass.setUniform("CloudShadowMap", this.texels(this.near));
 			renderPass.setUniform("CloudShadowFar", this.texels(this.far));
+			renderPass.setUniform("CloudShadowMapBefore", this.previousTexels(this.near));
+			renderPass.setUniform("CloudShadowFarBefore", this.previousTexels(this.far));
+			renderPass.setUniform("SkyHeights", this.skyHeights.buffer());
+			GpuBuffer light = this.lightVolume.buffer();
+			renderPass.setUniform("LightVolume", light != null ? light : this.texels(null));
 			renderPass.setUniform("CloudTerrain", terrainHeights);
 			renderPass.draw(3, 1, 0, 0);
 			if (timed) timer.mark(renderPass, 0);
@@ -432,8 +495,16 @@ final class CloudShadows implements AutoCloseable {
 		return this.timer.describe() + " " + this.dhTimer.describe();
 	}
 
-	private GpuBuffer texels(Level level) {
-		if (level.map != null && level.buffer != null) {
+	private GpuBuffer previousTexels(Level level) {
+		if (level.blend() < 1.0F && level.previousBuffer != null) {
+			return level.previousBuffer.currentBuffer();
+		}
+
+		return this.texels(null);
+	}
+
+	private GpuBuffer texels(@Nullable Level level) {
+		if (level != null && level.map != null && level.buffer != null) {
 			return level.buffer.currentBuffer();
 		}
 
@@ -490,6 +561,9 @@ final class CloudShadows implements AutoCloseable {
 			int j1 = Math.min(side - 1, (int) Math.ceil((meshHighZ - minAlongZ + slack - request.originZ()) / texel));
 
 			FlowGrid grid = mesh.flow();
+			// Over the shape step, voxels that come or go grow and shrink one by one (see the cloud shader);
+			// their shadows follow, so a new shape darkens the ground as gradually as it fills the sky.
+			float morph = (float) Math.max(0.0, Math.min(1.0, source.sinceBuild() / FlowGrid.STEP_SECONDS));
 			for (int j = j0; j <= j1; j++) {
 				double worldZ = request.originZ() + (j + 0.5) * texel;
 				for (int i = i0; i <= i1; i++) {
@@ -504,22 +578,33 @@ final class CloudShadows implements AutoCloseable {
 						meshZ -= flow[3] * source.sinceBuild();
 					}
 
-					int filled = 0;
+					float filled = 0.0F;
 					int lastX = Integer.MIN_VALUE;
 					int lastZ = Integer.MIN_VALUE;
 					long column = 0L;
+					long before = 0L;
 					for (int y = 0; y < layers; y++) {
 						int cx = (int) Math.floor((meshX + alongX[y]) / cw) - mesh.centerX();
 						int cz = (int) Math.floor((meshZ + alongZ[y]) / cw) - mesh.centerZ();
 						// High sun: the ray stays in one column for many layers.
 						if (cx != lastX || cz != lastZ) {
 							// Only the columns the mesh draws: a ring of distant clouds leaves its middle to the detailed mesh.
-							column = mesh.covers(cx, cz) ? mesh.column(cx, cz) : 0L;
+							boolean covered = mesh.covers(cx, cz);
+							column = covered ? mesh.column(cx, cz) : 0L;
+							before = covered ? mesh.previousColumn(cx, cz) : 0L;
 							lastX = cx;
 							lastZ = cz;
 						}
 
-						filled += (int) (column >>> y & 1L);
+						long now = column >>> y & 1L;
+						long then = before >>> y & 1L;
+						if (now == then) {
+							filled += now;
+						} else {
+							// A shrunken voxel shades a smaller patch, less deeply.
+							float g = CloudMesher.Mesh.grown(now != 0L, cx, y, cz, mesh.centerX(), mesh.centerZ(), morph);
+							filled += g * g;
+						}
 					}
 
 					depth[j * side + i] += filled * perVoxel;
@@ -632,6 +717,8 @@ final class CloudShadows implements AutoCloseable {
 		this.ready = false;
 		this.near.release();
 		this.far.release();
+		this.skyHeights.close();
+		this.lightVolume.close();
 		if (this.ubo != null) {
 			this.ubo.close();
 			this.ubo = null;

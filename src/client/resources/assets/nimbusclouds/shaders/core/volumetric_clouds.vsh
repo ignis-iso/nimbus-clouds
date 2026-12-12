@@ -22,6 +22,7 @@ layout(std140) uniform CloudInfo {
     ivec4 StormGrid;   // grids over the column corners, y corners per side: x byte offset of the storm darkening, z of where the previous mesh left each corner (-1 = none)
     vec4 Planet;       // x: slope of the sky cone, yz: the mesh's centre cell, w: radius kept level around the camera
     vec4 Flashes[4];   // lightning inside the clouds: xyz where, relative to the camera; w how much it outshines the daylight (0 = none)
+    vec4 SunSeen;      // x: share of the sun (or moon) seen through the nearer clouds from the camera
 };
 
 uniform isamplerBuffer CloudFaces;
@@ -139,8 +140,9 @@ void packSky(vec4 clip, vec3 pos) {
     vec3 lower = texelFetch(SkyProbe, ivec2(2, 9), 0).rgb;
     // The shaded parts take the hue of the pack's sky overhead (built like the game's, see
     // NimbusCloudRenderer), the light at dusk and dawn the glow of its horizon.
-    skyHue = mix(skyHue, mix(hueOf(upper), vec3(1.0), 0.2), 0.8 * trust);
-    glowColor = mix(glowColor, hueOf(lower), 0.7 * trust);
+    // Only part of the way: a pack's deep blue (or violet, at dusk) sky made the clouds bluish and flat.
+    skyHue = mix(skyHue, mix(hueOf(upper), vec3(1.0), 0.35), 0.5 * trust);
+    glowColor = mix(glowColor, hueOf(lower), 0.5 * trust);
     horizonColor = mix(horizonColor, behind, trust);
     packAir = trust;
     // The pack's bloom and glare around the sun (or moon) are already in its frame, on the sky and on
@@ -150,7 +152,8 @@ void packSky(vec4 clip, vec3 pos) {
     float glare = toLight * toLight;
     glare *= glare;
     glare *= glare;
-    sunGlare = trust * 0.8 * glare * smoothstep(-0.1, 0.05, LightDir.y);
+    // Behind clouds the sun has no glare: the pack drew it anyway, not knowing of them.
+    sunGlare = trust * 0.8 * glare * smoothstep(-0.1, 0.05, LightDir.y) * SunSeen.x;
 }
 #endif
 
@@ -195,6 +198,27 @@ void main() {
     // The shape changes in steps of 10 s (FlowGrid.STEP_SECONDS): over each step the light moves from
     // the previous shape's to the new one's, and voxels added or removed fade in or out.
     float morph = clamp(FlowTime.x / 10.0, 0.0, 1.0);
+    // A voxel that comes with the new shape grows out of the middle of its cell, and one that goes
+    // shrinks into it: each at its own moment of the step, so the cloud billows instead of blinking.
+    // Cells in cloud space, the same from one mesh to the next.
+    ivec2 worldCell = ivec2(cellX, cellZ) + ivec2(Planet.yz);
+    float grown = 1.0;
+    if (change != 0) {
+        float start = 0.55 * hash(ivec3(worldCell.x, cellY, worldCell.y) * 13 + ivec3(5, 11, 3));
+        float g = smoothstep(start, start + 0.45, morph);
+        grown = change == 1 ? g : 1.0 - g;
+        // Not grown yet, or already gone (about a quarter of these faces at any moment): nothing to
+        // draw, so skip the rest of the work (outside the clip volume, no area).
+        if (grown <= 0.0) {
+            gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+            vertexDistance = 0.0;
+            vertexColor = vec4(0.0);
+            vertexFade = 0.0;
+            relativePos = vec3(0.0);
+            return;
+        }
+    }
+
     float sun = mix(float((sunByte >> 4) & 15), float(sunByte & 15), morph) / 15.0;
     float sunVisible = mix(sun, 1.0, LayerStyle.y);
 
@@ -205,17 +229,6 @@ void main() {
     if (!inside && StormGrid.x >= 0) {
         storm = float(fetchByte(StormGrid.x + gridCorner.y * StormGrid.y + gridCorner.x)) / 60.0;
     }
-    // A voxel that comes with the new shape grows out of the middle of its cell, and one that goes
-    // shrinks into it: each at its own moment of the step, so the cloud billows instead of blinking.
-    // Cells in cloud space, the same from one mesh to the next.
-    ivec2 worldCell = ivec2(cellX, cellZ) + ivec2(Planet.yz);
-    float grown = 1.0;
-    if (change != 0) {
-        float start = 0.55 * hash(ivec3(worldCell.x, cellY, worldCell.y) * 13 + ivec3(5, 11, 3));
-        float g = smoothstep(start, start + 0.45, morph);
-        grown = change == 1 ? g : 1.0 - g;
-    }
-
     vec3 shapeCorner = 0.5 + (faceCorner - 0.5) * grown;
     vec3 pos = (shapeCorner + vec3(cellX, cellY, cellZ)) * CellSize.xyz + CloudOffset.xyz;
     // Each corner moves with the wind where it is. The wind is continuous, so corners shared by

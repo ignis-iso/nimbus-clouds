@@ -99,24 +99,8 @@ void main() {
     float rain = vertexColor.a;
     // Each curtain stands for the rain between it and the next slice: thicker rain, more opaque.
     float alpha = 1.0 - exp(-RainStyle.w * rain * CellSize.w);
-
-    // Long soft streaks, finer ones over broad bands, slowly running down. Snow drifts down slowly
-    // in soft, rounder flurries instead.
     float depth = rainCoord.y;
     float t = FlowTime.y;
-    float rainStreaks = noise(vec2(rainCoord.x / 2.5, (depth - t * 6.0) / 150.0)) * 0.5
-        + noise(vec2(rainCoord.x / 11.0 + 3.7, (depth - t * 3.0) / 70.0)) * 0.3
-        + noise(vec2(rainCoord.x / 45.0 - 8.1, depth / 400.0 + t * 0.01)) * 0.2;
-    float rainLook = clamp(0.15 + 1.6 * (rainStreaks - 0.2), 0.0, 1.6);
-    float snowLook = 1.0;
-    if (snowFlag > 0.01) {
-        float flurries = noise(vec2(rainCoord.x / 7.0, (depth - t * 1.2) / 22.0)) * 0.45
-            + noise(vec2(rainCoord.x / 23.0 + 3.7, (depth - t * 0.8) / 60.0)) * 0.35
-            + noise(vec2(rainCoord.x / 60.0 - 8.1, depth / 300.0 + t * 0.01)) * 0.2;
-        snowLook = clamp(0.35 + 1.2 * (flurries - 0.25), 0.0, 1.4) * 1.15;
-    }
-
-    alpha *= mix(rainLook, snowLook, snowFlag);
 
     // Hidden in the cloud base at the top; it thins a little as it nears the ground.
     float h = clamp(depth / max(rainCoord.z, 1.0), 0.0, 1.0);
@@ -146,8 +130,40 @@ void main() {
     alpha *= 1.0 - smoothstep(fadeEnd * 0.75, fadeEnd, horizontal);
     // Far away the rain sinks into the haze of the horizon along with its cloud.
     float haze = smoothstep(hazeEnd * 0.12, hazeEnd, horizontal);
-    alpha = clamp(alpha * RainStyle.x * (1.0 - 0.5 * haze), 0.0, 1.0);
-    vec3 color = fogOff ? vertexColor.rgb : aerialPerspective(vertexColor.rgb, horizontal, hazeEnd, 0.85);
+    alpha *= RainStyle.x * (1.0 - 0.5 * haze);
+    // The streaks below at most brighten a curtain 1.6 times: what stays invisible even then (the far
+    // fade, curtains seen edge-on or from right below) is dropped before paying for them.
+    if (alpha * 1.61 < 0.002) {
+        discard;
+    }
+
+    // Long soft streaks, finer ones over broad bands, slowly running down. Snow drifts down slowly
+    // in soft, rounder flurries instead.
+    float rainStreaks = noise(vec2(rainCoord.x / 2.5, (depth - t * 6.0) / 150.0)) * 0.5
+        + noise(vec2(rainCoord.x / 11.0 + 3.7, (depth - t * 3.0) / 70.0)) * 0.3
+        + noise(vec2(rainCoord.x / 45.0 - 8.1, depth / 400.0 + t * 0.01)) * 0.2;
+    float rainLook = clamp(0.15 + 1.6 * (rainStreaks - 0.2), 0.0, 1.6);
+    float snowLook = 1.0;
+    if (snowFlag > 0.01) {
+        float flurries = noise(vec2(rainCoord.x / 7.0, (depth - t * 1.2) / 22.0)) * 0.45
+            + noise(vec2(rainCoord.x / 23.0 + 3.7, (depth - t * 0.8) / 60.0)) * 0.35
+            + noise(vec2(rainCoord.x / 60.0 - 8.1, depth / 300.0 + t * 0.01)) * 0.2;
+        snowLook = clamp(0.35 + 1.2 * (flurries - 0.25), 0.0, 1.4) * 1.15;
+    }
+
+    alpha = clamp(alpha * mix(rainLook, snowLook, snowFlag), 0.0, 1.0);
+
+    float hazeMax = 0.85;
+    #ifdef PACK_SKY
+    // Over a pack only the sky's colour behind the rain is known, not the land's: far rain sinking into
+    // the sky's colour laid pale patches over the distant terrain. It thins out into the haze instead.
+    if (!fogOff) {
+        float hazed = hazeMax * max(0.75 * (1.0 - exp(-horizontal / 1600.0)), smoothstep(hazeEnd * 0.25, hazeEnd, horizontal));
+        alpha *= 1.0 - hazed * packAir;
+        hazeMax *= 1.0 - packAir;
+    }
+    #endif
+    vec3 color = fogOff ? vertexColor.rgb : aerialPerspective(vertexColor.rgb, horizontal, hazeEnd, hazeMax);
     vec4 result = vec4(color, alpha);
 
     fragColor = result;

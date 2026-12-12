@@ -55,6 +55,32 @@ As recomendações 1 do Iris e 1 e 2 do DH foram implementadas, assim como a lib
     pack faz o bloom do sol mesmo com o sol coberto. O problema é que cada pack guarda as cores num formato
     próprio (HDR linear, codificações diferentes), e a solução depende de detalhes internos do Iris.
 
+- **LODs do Voxy e do DH com shader pack:** com um pack, o Voxy e o DH desenham o terreno distante nos
+  buffers do pack, cada um com uma profundidade própria. As nuvens desenhadas sobre o quadro pronto
+  achavam que ali era céu e cobriam esse terreno. Agora `LodDepthMerge` leva essa profundidade da
+  projeção do Voxy ou do DH para a do jogo e grava na profundidade do jogo, antes das sombras, das nuvens
+  e da névoa:
+  - Voxy: a profundidade fica numa textura GL do Voxy (`vxDepthTexOpaque`), copiada com
+    `glCopyImageSubData` (mesmo formato, D24S8).
+  - DH: a profundidade é a textura do próprio Iris (`DHCompatInternal.getDepthTexture(true)`, projeção
+    `DHCompat.getProjection()`, Iris 1.12 ou mais novo).
+  - **[medido]** DH 3.4.0 + Iris 1.12.3 + Complementary, cena `horizon` de `NIMBUS_FOCUS=iris`: antes,
+    as nuvens cobriam o topo de um morro do DH; agora o morro aparece inteiro, igual à captura sem nuvens.
+  - **[medido]** Voxy 0.2.20 + Iris 1.11.7 (`-PirisJar=`) + Complementary: a junção roda sem erro e as
+    imagens não mudam.
+  - **[não medido]** a oclusão por LODs reais do Voxy (no teste ele não tinha terreno além do alcance) e
+    o Sprez Far View com pack.
+
+- **Cores com shader pack (Complementary):**
+  - **[medido]** As nuvens perto do sol tomavam o brilho que o pack desenha em volta dele, mesmo com o sol
+    coberto: no pôr do sol, o sol parecia atravessar as nuvens. Agora esse brilho é multiplicado pela
+    parte do sol que se vê através das nuvens próximas (`SunSeen`).
+  - **[medido]** As partes sombreadas das nuvens e da chuva tomavam 80 % do tom do céu do pack (azul forte,
+    lilás ao entardecer) e ficavam azuladas e sem contraste. Agora tomam 50 %, já misturado com branco.
+  - **[inferido]** A chuva distante se dissolvia na cor do céu atrás dela. Sobre o terreno distante (DH,
+    Voxy) isso virava manchas claras. Com o pack ela agora fica transparente com a distância, sem mudar de
+    cor.
+
 Para repetir: `./gradlew runClient -Pcompat=sodium,iris,dh` monta o jogo com esses mods (versões em
 `gradle.properties`).
 

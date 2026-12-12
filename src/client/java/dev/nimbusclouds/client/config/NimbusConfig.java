@@ -157,6 +157,12 @@ public final class NimbusConfig {
 		save();
 	}
 
+	/** Takes in changes made to the fields without writing the file (the profiling script uses it). */
+	public static void applyUnsaved() {
+		instance.sanitize();
+		revision++;
+	}
+
 	public static void save() {
 		instance.sanitize();
 		revision++;

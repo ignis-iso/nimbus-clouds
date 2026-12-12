@@ -51,6 +51,15 @@ public final class RainShafts {
 	 * @param land  the land under the clouds (where it is cold, it snows), or null to rain everywhere
 	 */
 	public static Faces build(CloudMesher.Mesh mesh, boolean giant, @Nullable Aridity land) {
+		return build(mesh, giant, land, SLICE_BLOCKS);
+	}
+
+	/**
+	 * @param sliceBlocks spacing of the slices: the distant rings space them out (each one then stands
+	 *                    for more rain, so a raining area keeps its density), since every slice a pixel
+	 *                    looks through costs as much as a near one
+	 */
+	public static Faces build(CloudMesher.Mesh mesh, boolean giant, @Nullable Aridity land, int sliceBlocks) {
 		CloudShape shape = mesh.shape();
 		int r = mesh.radius();
 		int size = 2 * r + 3;
@@ -100,7 +109,7 @@ public final class RainShafts {
 		}
 
 		int[] edge = edgeDistance(rain, size);
-		int slice = Math.max(1, Math.round((float) SLICE_BLOCKS / shape.cellWidth()));
+		int slice = Math.max(1, Math.round((float) sliceBlocks / shape.cellWidth()));
 		float[] seam = seamFade(r, mesh.innerRadius(), size);
 		CloudMesher.FaceWriter out = new CloudMesher.FaceWriter(64 * 1024);
 		for (int dz = -r; dz <= r; dz++) {

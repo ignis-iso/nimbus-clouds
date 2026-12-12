@@ -56,7 +56,12 @@ dependencies {
 		runtimeOnly "maven.modrinth:sodium:${project.sodium_version}"
 	}
 	if (compat.contains("iris")) {
-		runtimeOnly "maven.modrinth:iris:${project.iris_version}"
+		// -PirisJar=<path> runs a given Iris jar instead (Voxy only accepts Iris below 1.12).
+		if (project.hasProperty("irisJar")) {
+			runtimeOnly files(project.property("irisJar").toString())
+		} else {
+			runtimeOnly "maven.modrinth:iris:${project.iris_version}"
+		}
 	}
 	if (compat.contains("dh")) {
 		runtimeOnly "maven.modrinth:distanthorizons:${project.distanthorizons_version}"

@@ -23,6 +23,7 @@ layout(std140) uniform CloudInfo {
     ivec4 StormGrid;
     vec4 Planet;
     vec4 Flashes[4];
+    vec4 SunSeen;      // x: share of the sun (or moon) seen through the nearer clouds from the camera
 };
 
 uniform isamplerBuffer CloudTerrain;
