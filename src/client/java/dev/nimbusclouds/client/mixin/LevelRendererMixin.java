@@ -3,6 +3,7 @@ package dev.nimbusclouds.client.mixin;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import dev.nimbusclouds.client.render.EmissiveRedraw;
 import dev.nimbusclouds.client.render.NimbusCloudRenderer;
 import dev.nimbusclouds.client.render.VolumetricFog;
 import java.util.Optional;
@@ -74,6 +75,7 @@ abstract class LevelRendererMixin {
 	@Inject(method = "executeOutline", at = @At("HEAD"), require = 0)
 	private void nimbusclouds$afterWorld(CallbackInfo ci) {
 		this.nimbusclouds$shadowsAfterWorld();
+		EmissiveRedraw.clear();
 		VolumetricFog.INSTANCE.render();
 	}
 

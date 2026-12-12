@@ -22,7 +22,7 @@ import org.slf4j.Logger;
  * that terrain is and the shadow pass over the finished frame would miss it. Instead the pass runs
  * once more on DH's picture, with DH's depth and projection, just before DH copies it over (its
  * own fog is already in it). Any failure turns this off for the session; the rest of the game and
- * DH carry on. Voxy needs none of this: it writes its terrain into the game's depth.
+ * DH carry on. Voxy needs none of this without a shader pack: it writes its terrain into the game's depth (with one, see LodDepthMerge).
  */
 public final class DistantHorizonsShadows {
 	private static final Logger LOGGER = LogUtils.getLogger();

@@ -137,8 +137,9 @@ void main() {
     vec4 clip = gl_Position;
     vec2 screen = clip.w > 1.0e-3 ? clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0) : vec2(0.5, 1.0);
     vec3 behind = textureLod(SkyProbe, vec2((screen.x * 15.0 + 0.5) / 16.0, (screen.y * 8.0 + 0.5) / 10.0), 0.0).rgb;
-    skyHue = mix(skyHue, mix(hueOf(texelFetch(SkyProbe, ivec2(1, 9), 0).rgb), vec3(1.0), 0.2), 0.8 * trust);
-    glowColor = mix(glowColor, hueOf(texelFetch(SkyProbe, ivec2(2, 9), 0).rgb), 0.7 * trust);
+    // As for the clouds: the pack's sky tints the rain only part of the way.
+    skyHue = mix(skyHue, mix(hueOf(texelFetch(SkyProbe, ivec2(1, 9), 0).rgb), vec3(1.0), 0.35), 0.5 * trust);
+    glowColor = mix(glowColor, hueOf(texelFetch(SkyProbe, ivec2(2, 9), 0).rgb), 0.5 * trust);
     packSky = vec4(behind, trust);
     #endif
     vec3 shadow = mix(vec3(1.0), skyHue, 0.85) * 0.74;

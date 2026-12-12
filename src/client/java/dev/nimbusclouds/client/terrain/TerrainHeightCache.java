@@ -30,7 +30,17 @@ public final class TerrainHeightCache {
 	/** A chunk seen for the first time rises from this far below its real height. */
 	private static final int NEW_CHUNK_DROP = 160;
 
+	/** Chunks whose every column is remembered for the shadows (about 4 MB): the ones around the camera. */
+	private static final int MAX_SKY_CHUNKS = 8192;
+
 	private final Long2ObjectLinkedOpenHashMap<Entry> chunks = new Long2ObjectLinkedOpenHashMap<>();
+	/**
+	 * Per chunk, for each of its 256 columns (x fastest), the height above which it is open to the sky:
+	 * the top of the highest block that stops movement or holds a fluid, leaves left out (the light
+	 * comes through a canopy). Replaced, never changed in place, when the chunk changes.
+	 */
+	private final Long2ObjectLinkedOpenHashMap<short[]> skyTops = new Long2ObjectLinkedOpenHashMap<>();
+	private int skyRevision;
 	private @Nullable ClientLevel level;
 	private int rescanIndex;
 	/** Goes up whenever a stored chunk appears or changes. */
@@ -84,11 +94,14 @@ public final class TerrainHeightCache {
 		if (level != this.level) {
 			this.level = level;
 			this.chunks.clear();
+			this.skyTops.clear();
 			this.revision++;
+			this.skyRevision++;
 		}
 	}
 
 	private void store(LevelChunk chunk) {
+		this.storeSkyTops(chunk);
 		short[] cells = new short[16];
 		Arrays.fill(cells, Short.MIN_VALUE);
 		int max = Integer.MIN_VALUE;
@@ -121,6 +134,40 @@ public final class TerrainHeightCache {
 		while (this.chunks.size() > MAX_CHUNKS) {
 			this.chunks.removeFirst();
 		}
+	}
+
+	private void storeSkyTops(LevelChunk chunk) {
+		short[] tops = new short[256];
+		for (int z = 0; z < 16; z++) {
+			for (int x = 0; x < 16; x++) {
+				tops[x + z * 16] = (short) chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+			}
+		}
+
+		long key = ChunkPos.pack(chunk.getPos().x(), chunk.getPos().z());
+		short[] old = this.skyTops.getAndMoveToLast(key);
+		if (old != null && Arrays.equals(old, tops)) {
+			return;
+		}
+
+		this.skyTops.putAndMoveToLast(key, tops);
+		this.skyRevision++;
+		while (this.skyTops.size() > MAX_SKY_CHUNKS) {
+			this.skyTops.removeFirst();
+		}
+	}
+
+	/** Goes up whenever a chunk's {@link #skyTops} appear or change. */
+	public int skyRevision() {
+		return this.skyRevision;
+	}
+
+	/**
+	 * A chunk's heights open to the sky, 256 columns x fastest, or null where not known. The array is
+	 * never written after it is handed out: a changed chunk gets a new one.
+	 */
+	public short @Nullable [] skyTops(int chunkX, int chunkZ) {
+		return this.skyTops.get(ChunkPos.pack(chunkX, chunkZ));
 	}
 
 	/**

@@ -15,7 +15,7 @@ layout(std140) uniform FogInfo {
     vec4 Dens;     // x: extinction per block at the thickest, y, z: lowest and highest fog minus camera Y
     vec4 Noise;    // xy: noise origin (map corner minus wind drift, wrapped), zw: map corner in voxel columns (world)
     vec4 Near;     // xyz: corner of the openings box in voxels (world), w: its voxels per side (0: no box)
-    vec4 Near2;    // x: its voxels high
+    vec4 Near2;    // x: its voxels high, yz: size of the half-resolution target
     vec4 Ambient;  // rgb: light from the sky all around
     vec4 Sun;      // rgb: sunlight (or moonlight) scattered by the fog, w: how much it scatters forwards
     vec4 SunDir;   // xyz: towards the sun or moon
@@ -93,8 +93,17 @@ float density(ivec3 cell, float width, int level) {
     return Dens.x * (float(c.b) * (1.0 / 65535.0)) * open * keep * (0.35 + 0.65 * v) * (0.5 + n);
 }
 
+// The fog is drawn at half the screen's resolution (it is soft, and the walk is the costliest part of
+// Nimbus): each texel walks the ray of one full-size pixel, the one fog_upsample compares depths with.
+// Near2.yz: the size of the half-size target.
+ivec2 sourcePixel() {
+    vec2 full = vec2(textureSize(DepthSampler, 0));
+    vec2 halfSize = max(Near2.yz, vec2(1.0));
+    return min(ivec2(floor((floor(gl_FragCoord.xy) + 0.5) * full / halfSize)), ivec2(full) - 1);
+}
+
 void main() {
-    float depth = texture(DepthSampler, texCoord).r;
+    float depth = texelFetch(DepthSampler, sourcePixel(), 0).r;
     float z = Params.x > 0.5 ? depth : depth * 2.0 - 1.0;
     vec4 h = rayBase + z * rayDepth;
     vec3 rel = h.xyz / h.w;

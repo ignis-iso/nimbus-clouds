@@ -5,6 +5,7 @@ import dev.nimbusclouds.client.terrain.TerrainContext;
 import java.util.Arrays;
 import java.util.concurrent.ForkJoinPool;
 import java.util.stream.IntStream;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Turns the cloud field into a list of visible voxel faces, with lighting baked in.
@@ -81,7 +82,7 @@ public final class CloudMesher {
 	public record Mesh(
 		CloudShape shape, int centerX, int centerZ, int radius, int innerRadius, byte[] faces, int faceCount, FlowGrid flow, int flowOffset,
 		int byteLength, TerrainContext terrain, Aridity aridity, long[] masks, byte[] storms, int fadingFaces, int stormOffset, int settleOffset, int[] groupStarts,
-		int keySpan, int discRadius
+		int keySpan, int discRadius, long @Nullable [] previous
 	) {
 		/**
 		 * Index of the first face of a group at or after a position along its axis. Within a group
@@ -127,6 +128,39 @@ public final class CloudMesher {
 			int x = dx + this.radius + 1;
 			int z = dz + this.radius + 1;
 			return x < 0 || z < 0 || x >= size || z >= size ? 0L : this.masks[x + z * size];
+		}
+
+		/**
+		 * The previous shape step's layers of a column, where the wind had carried them (0 outside the
+		 * mesh): over the step, voxels only there shrink away and voxels only in {@link #column} grow in.
+		 * The same as {@link #column} when the mesh does not fade from a previous one.
+		 */
+		public long previousColumn(int dx, int dz) {
+			if (this.previous == null) {
+				return this.column(dx, dz);
+			}
+
+			int size = 2 * this.radius + 3;
+			int x = dx + this.radius + 1;
+			int z = dz + this.radius + 1;
+			return x < 0 || z < 0 || x >= size || z >= size ? 0L : this.previous[x + z * size];
+		}
+
+		/**
+		 * How far a voxel that comes or goes over the step has grown, 0..1, at {@code morph} (0..1 of the
+		 * step): the same as the cloud shader's, so whatever follows the voxels (the shadows) changes with
+		 * them. Cells relative to the mesh centre.
+		 */
+		public static float grown(boolean appearing, int dx, int y, int dz, int centerX, int centerZ, float morph) {
+			int hx = (dx + centerX) * 13 + 5;
+			int hy = y * 13 + 11;
+			int hz = (dz + centerZ) * 13 + 3;
+			int h = hx * 374761393 + hy * 668265263 + hz * 2147483647;
+			h = (h ^ (h >> 13)) * 1274126177;
+			float start = 0.55F * ((h & 1023) / 1023.0F);
+			float t = Math.max(0.0F, Math.min(1.0F, (morph - start) / 0.45F));
+			float g = t * t * (3.0F - 2.0F * t);
+			return appearing ? g : 1.0F - g;
 		}
 	}
 
@@ -476,7 +510,7 @@ public final class CloudMesher {
 		int[] starts = sortFaces(faces, total, r, span, disc);
 		return new Mesh(
 			shape, centerX, centerZ, r, inner, faces, total, flow, flowOffset, byteLength, terrain, aridity, grid.masks, grid.storms, fadingTotal, stormOffset, settleOffset,
-			starts, span, disc
+			starts, span, disc, grid.previous
 		);
 	}
 

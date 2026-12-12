@@ -1279,6 +1279,14 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 			world.getServer().runCommand("summon cow " + (14 + i * 4) + " -60 " + (4 + (i % 3) * 5) + " {NoAI:1b}");
 		}
 
+		// A lit beacon: its beam glows, so it must look the same in and out of the shadows.
+		fill(world, 21, -61, 25, 23, -61, 27, "iron_block");
+		fill(world, 22, -60, 26, 22, -60, 26, "beacon");
+		// Block light: around torches and glowing blocks the shadow fades away, as the game's light map adds it.
+		fill(world, 12, -60, 20, 12, -60, 20, "glowstone");
+		fill(world, 16, -60, 16, 16, -60, 16, "torch");
+		fill(world, 8, -60, 24, 8, -60, 24, "torch");
+
 		String ground = "tp @a 0 -52 0 -60 22";
 		String[][] scenes = {
 			{"time set 6000", ground, "s1_noon_ground"},

@@ -20,6 +20,7 @@ import dev.nimbusclouds.client.weather.LocalWeather;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Locale;
+import java.util.Optional;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.MappableRingBuffer;
@@ -84,7 +85,11 @@ public final class VolumetricFog implements AutoCloseable {
 	/** Changes in how much fog there is (weather, leaving the water) ease in over about this long. */
 	private static final float EASE_SECONDS = 1.5F;
 
-	private final GpuTimer gpuTimer = new GpuTimer("fog");
+	private final GpuTimer gpuTimer = new GpuTimer("fog", "upsample");
+	private static final org.joml.Vector4fc CLEAR = new Vector4f(0.0F);
+	/** The fog at half the screen's resolution, before it is brought up and blended (see fog_upsample). */
+	private @Nullable GpuTexture half;
+	private @Nullable GpuTextureView halfView;
 	private @Nullable MappableRingBuffer ubo;
 	private final MapTexture columns = new MapTexture("Nimbus fog columns", GpuFormat.RGBA16_UINT, 8);
 	private final MapTexture openings = new MapTexture("Nimbus fog openings", GpuFormat.R8_UNORM, 1);
@@ -248,21 +253,36 @@ public final class VolumetricFog implements AutoCloseable {
 		this.writeUniforms(minecraft, config, camera, map, near, pos, density, thickness, reach, rain, sunAngle, partialTicks, state.gameTime);
 
 		RenderTarget main = minecraft.gameRenderer.mainRenderTarget();
-		RenderPassDescriptor descriptor = RenderPassDescriptor.builder(() -> "Nimbus volumetric fog").withColorAttachment(main.getColorTextureView()).build();
-		try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(descriptor)) {
+		GpuTextureView half = this.halfTarget(main);
+		var encoder = RenderSystem.getDevice().createCommandEncoder();
+		var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+		boolean timed = NimbusCloudRenderer.profiling;
+		// The walk, at half resolution: a quarter of the pixels.
+		RenderPassDescriptor walk = RenderPassDescriptor.builder(() -> "Nimbus volumetric fog").withColorAttachment(half, Optional.of(CLEAR)).build();
+		try (RenderPass pass = encoder.createRenderPass(walk)) {
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setPipeline(RenderSystem.getCompiledPipeline(NimbusPipelines.VOLUMETRIC_FOG));
 			pass.setUniform("DynamicTransforms", RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy()));
 			pass.setUniform("FogInfo", this.ubo.currentBuffer());
-			var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
 			pass.setUniform("DepthSampler", main.getDepthTextureView(), nearest);
 			pass.setUniform("FogColumns", this.columns.view, nearest);
 			pass.setUniform("FogOpenings", this.openings.view, nearest);
 			pass.setUniform("FogNoise", this.noise.view, RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR));
-			boolean timed = NimbusCloudRenderer.profiling;
 			if (timed) this.gpuTimer.begin(pass);
 			pass.draw(3, 1, 0, 0);
 			if (timed) this.gpuTimer.mark(pass, 0);
+		}
+
+		// Up to the screen, over the frame.
+		RenderPassDescriptor blend = RenderPassDescriptor.builder(() -> "Nimbus volumetric fog (upsample)").withColorAttachment(main.getColorTextureView()).build();
+		try (RenderPass pass = encoder.createRenderPass(blend)) {
+			RenderSystem.bindDefaultUniforms(pass);
+			pass.setPipeline(RenderSystem.getCompiledPipeline(NimbusPipelines.FOG_UPSAMPLE));
+			pass.setUniform("FogInfo", this.ubo.currentBuffer());
+			pass.setUniform("DepthSampler", main.getDepthTextureView(), nearest);
+			pass.setUniform("FogHalf", half, nearest);
+			pass.draw(3, 1, 0, 0);
+			if (timed) this.gpuTimer.mark(pass, 1);
 		}
 
 		this.drawnThisFrame = true;
@@ -423,6 +443,7 @@ public final class VolumetricFog implements AutoCloseable {
 		float camY = (float) pos.y;
 		float lowest = Math.min(map.lowest(), near == null ? Float.MAX_VALUE : near.layer() * (float) near.cellHeight());
 		float maxAlpha = MAX_ALPHA * (float) config.opacity;
+		RenderTarget main = minecraft.gameRenderer.mainRenderTarget();
 		try (GpuBufferSlice.MappedView view = this.ubo.currentBuffer().map(false, true)) {
 			Std140Builder.intoBuffer(view.data())
 				.putVec4(RenderSystem.getDevice().getDeviceInfo().isZZeroToOne() ? 1.0F : 0.0F, reach, maxAlpha, 6.0F)
@@ -434,10 +455,36 @@ public final class VolumetricFog implements AutoCloseable {
 					near == null ? 0.0F : near.cellX(), near == null ? 0.0F : near.layer(), near == null ? 0.0F : near.cellZ(),
 					near == null ? 0.0F : near.side()
 				)
-				.putVec4(near == null ? 0.0F : near.layers(), 0.0F, 0.0F, 0.0F)
+				.putVec4(near == null ? 0.0F : near.layers(), (main.width + 1) / 2, (main.height + 1) / 2, 0.0F)
 				.putVec4(Math.min(1.0F, ambient.x()), Math.min(1.0F, ambient.y()), Math.min(1.0F, ambient.z()), 0.0F)
 				.putVec4(sun.x(), sun.y(), sun.z(), 0.55F)
 				.putVec4(light.dirX(), light.dirY(), light.dirZ(), 0.0F);
+		}
+	}
+
+	/** The half-size target for the walk, (re)made to fit the screen. */
+	private GpuTextureView halfTarget(RenderTarget main) {
+		int width = Math.max(1, (main.width + 1) / 2);
+		int height = Math.max(1, (main.height + 1) / 2);
+		if (this.half == null || this.half.getWidth(0) != width || this.half.getHeight(0) != height) {
+			this.closeHalf();
+			int usage = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING;
+			this.half = RenderSystem.getDevice().createTexture(() -> "Nimbus fog (half size)", usage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+			this.halfView = RenderSystem.getDevice().createTextureView(this.half);
+		}
+
+		return this.halfView;
+	}
+
+	private void closeHalf() {
+		if (this.halfView != null) {
+			this.halfView.close();
+			this.halfView = null;
+		}
+
+		if (this.half != null) {
+			this.half.close();
+			this.half = null;
 		}
 	}
 
@@ -456,6 +503,7 @@ public final class VolumetricFog implements AutoCloseable {
 	}
 
 	private void release() {
+		this.closeHalf();
 		this.columns.close();
 		this.openings.close();
 		this.noise.close();

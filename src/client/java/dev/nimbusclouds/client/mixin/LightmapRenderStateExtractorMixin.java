@@ -15,6 +15,8 @@ abstract class LightmapRenderStateExtractorMixin {
 	private void nimbusclouds$shadeSkyLight(LightmapRenderState renderState, float partialTicks, CallbackInfo ci) {
 		if (renderState.needsUpdate) {
 			renderState.skyFactor *= NimbusCloudRenderer.skyLightFactor();
+			// The cloud shadows take away the sky's share of the light the way this light map adds it.
+			NimbusCloudRenderer.noteLightmap(renderState.skyFactor, renderState.blockFactor);
 		}
 	}
 }

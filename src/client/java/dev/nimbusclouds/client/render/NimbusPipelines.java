@@ -179,6 +179,10 @@ public final class NimbusPipelines {
 		.withUniform("CloudShadowInfo", UniformType.UNIFORM_BUFFER)
 		.withUniform("CloudShadowMap", UniformType.TEXEL_BUFFER, GpuFormat.R8_UNORM)
 		.withUniform("CloudShadowFar", UniformType.TEXEL_BUFFER, GpuFormat.R8_UNORM)
+		.withUniform("CloudShadowMapBefore", UniformType.TEXEL_BUFFER, GpuFormat.R8_UNORM)
+		.withUniform("CloudShadowFarBefore", UniformType.TEXEL_BUFFER, GpuFormat.R8_UNORM)
+		.withUniform("SkyHeights", UniformType.TEXEL_BUFFER, GpuFormat.R16_SINT)
+		.withUniform("LightVolume", UniformType.TEXEL_BUFFER, GpuFormat.R8_UINT)
 		.build();
 
 	/**
@@ -227,7 +231,53 @@ public final class NimbusPipelines {
 			.withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
 			.withBindGroupLayout(FOG_INFO)
 			.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+			// Into its own half-size target, cleared first: nothing to blend with, colour and coverage both kept.
+			.withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL))
+			.build()
+	);
+
+	private static final Identifier FOG_UPSAMPLE_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/fog_upsample");
+
+	/** The fog's settings (for the depth convention), the scene's depth and the half-size fog. */
+	private static final BindGroupLayout FOG_UPSAMPLE_INFO = BindGroupLayout.builder()
+		.withUniform("FogInfo", UniformType.UNIFORM_BUFFER)
+		.withUniform("DepthSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+		.withUniform("FogHalf", UniformType.COMBINED_IMAGE_SAMPLER)
+		.build();
+
+	/** The half-size fog brought up to the screen, depth-aware, and blended over the colour (premultiplied). */
+	public static final RenderPipeline FOG_UPSAMPLE = RenderPipelines.register(
+		RenderPipeline.builder()
+			.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/fog_upsample"))
+			.withVertexShader(FOG_UPSAMPLE_SHADER)
+			.withFragmentShader(FOG_UPSAMPLE_SHADER)
+			.withBindGroupLayout(BindGroupLayouts.PROJECTION)
+			.withBindGroupLayout(FOG_UPSAMPLE_INFO)
+			.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
 			.withColorTargetState(new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR))
+			.build()
+	);
+
+	// ---- Voxy's terrain depth over a shader pack (see LodDepthMerge) ----
+
+	private static final Identifier LOD_DEPTH_SHADER = Identifier.fromNamespaceAndPath("nimbusclouds", "core/lod_depth_merge");
+
+	private static final BindGroupLayout LOD_DEPTH_INFO = BindGroupLayout.builder()
+		.withUniform("LodDepthInfo", UniformType.UNIFORM_BUFFER)
+		.withUniform("LodDepth", UniformType.COMBINED_IMAGE_SAMPLER)
+		.build();
+
+	/** Writes depth only, where it is closer than the game's (the game's depth is reversed: closer is greater). */
+	public static final RenderPipeline LOD_DEPTH_MERGE = RenderPipelines.register(
+		RenderPipeline.builder()
+			.withLocation(Identifier.fromNamespaceAndPath("nimbusclouds", "pipeline/lod_depth_merge"))
+			.withVertexShader(LOD_DEPTH_SHADER)
+			.withFragmentShader(LOD_DEPTH_SHADER)
+			.withBindGroupLayout(BindGroupLayouts.PROJECTION)
+			.withBindGroupLayout(LOD_DEPTH_INFO)
+			.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+			.withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_NONE))
+			.withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN, true))
 			.build()
 	);
 

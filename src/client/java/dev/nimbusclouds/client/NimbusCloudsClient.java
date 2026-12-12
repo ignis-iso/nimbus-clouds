@@ -37,6 +37,8 @@ public final class NimbusCloudsClient implements ClientModInitializer {
 		// Lightning inside the clouds, and thunder at the speed of sound (see Lightning).
 		ClientTickEvents.END_CLIENT_TICK.register(dev.nimbusclouds.client.weather.Lightning::tick);
 		ClientTickEvents.END_CLIENT_TICK.register(dev.nimbusclouds.client.weather.DistantRainSound::tick);
+		// Developer aid: runs config/nimbusclouds-profile.txt when it exists (see ProfileScript).
+		ClientTickEvents.END_CLIENT_TICK.register(dev.nimbusclouds.client.debug.ProfileScript::tick);
 		// Cloud shadows on Distant Horizons' terrain, which the game's depth never sees. The class is only
 		// touched with DH installed: loading it checks DH's types.
 		if (DistantHorizonsCompat.loaded()) {
