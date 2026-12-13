@@ -19,7 +19,14 @@ public final class CloudField {
 	public static final int SCRATCH = 11;
 
 	/** Height of the strongest normal cloud, in multiples of the configured thickness. */
-	public static final double MAX_HEIGHT_FACTOR = 1.85;
+	public static final double MAX_HEIGHT_FACTOR = 2.2;
+	/**
+	 * Clouds whose top is above this many times the configured thickness rain in fair weather (showers
+	 * under the tallest towers). Set so that showers are as common as before the heights varied.
+	 */
+	public static final double SHOWER_TOP_FACTOR = 1.4;
+	/** Height share left to a cloud where the air is calmest (see {@link #lift}). */
+	private static final double LIFT_MIN = 0.32;
 	/** Strength a low cloud loses over fully dry land: enough to leave only the odd small cumulus. */
 	private static final double DRY_STRENGTH = 1.1;
 
@@ -47,6 +54,7 @@ public final class CloudField {
 		final GradientNoise.Fbm macro = CloudField.this.coverageNoise.fbm(this.t * 0.15, 2);
 		final GradientNoise.Fbm coverage = CloudField.this.coverageNoise.fbm(this.t, 4);
 		final GradientNoise.Fbm storm = CloudField.this.stormNoise.fbm(this.t * 0.4, 2);
+		final GradientNoise.Fbm vigor = CloudField.this.detailNoise.fbm(this.t * 0.7, 2);
 		final GradientNoise.Fbm patch = CloudField.this.coverageNoise.fbm(this.t * 0.5, 3);
 		final GradientNoise.Fbm cirrusRegion = CloudField.this.stormNoise.fbm(this.t * 0.3, 2);
 		final GradientNoise.Fbm streak = CloudField.this.coverageNoise.fbm(this.t, 3);
@@ -212,7 +220,7 @@ public final class CloudField {
 		double n = fractals.coverage.at(bx / 270.0, bz / 270.0);
 		double n01 = Math.max(0.0, Math.min(1.0, 0.5 + n * 0.95));
 		double threshold = Math.max(0.0, Math.min(1.0, 1.0 - s.coverage() - macro * 0.25));
-		double strength = (n01 - threshold) / Math.max(1.0 - threshold, 0.08);
+		double strength = (n01 - threshold) / Math.max(1.0 - threshold, 0.4);
 
 		// Over dry land the air is too dry for clouds: they thin out and storms die down.
 		double dry = this.dryness(cloudX, cloudZ);
@@ -243,7 +251,7 @@ public final class CloudField {
 		}
 
 		double positive = Math.max(0.0, strength);
-		double maxHeight = s.thickness() * (0.25 + (MAX_HEIGHT_FACTOR - 0.25) * Math.pow(Math.min(1.0, positive), 0.4))
+		double maxHeight = s.thickness() * (0.25 + (MAX_HEIGHT_FACTOR - 0.25) * Math.pow(Math.min(1.0, positive), 0.45) * this.lift(bx, bz, storm, fractals))
 			* (1.0 + storm * (CloudShape.STORM_TOWER_FACTOR - 1.0));
 		int h = s.cellHeight();
 		double dx = bx / 52.0;
@@ -279,6 +287,18 @@ public final class CloudField {
 		}
 
 		return mask;
+	}
+
+	/**
+	 * How high the air here lets a cloud climb, 0..1, apart from how much cloud there is: the air's
+	 * instability varies from place to place, so clouds of the same size grow to different heights and
+	 * a big mass rises in separate turrets instead of a flat plateau. Most stay low and flat (humilis),
+	 * fewer grow (mediocris), a few tower (congestus). Storms always climb.
+	 */
+	private double lift(double bx, double bz, double storm, Fractals fractals) {
+		double v = Math.max(0.0, Math.min(1.0, 0.5 + 1.9 * fractals.vigor.at(bx / 170.0 + 57.1, bz / 170.0 - 19.7)));
+		double lift = LIFT_MIN + (1.0 - LIFT_MIN) * v;
+		return lift + (1.0 - lift) * storm;
 	}
 
 	/**

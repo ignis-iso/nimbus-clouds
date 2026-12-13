@@ -65,7 +65,7 @@ public final class RainShafts {
 		int size = 2 * r + 3;
 		int inner2 = mesh.innerRadius() * mesh.innerRadius();
 		int r2 = r * r;
-		double showerTop = shape.thickness() * 1.5;
+		double showerTop = shape.thickness() * CloudField.SHOWER_TOP_FACTOR;
 		byte[] rain = new byte[size * size];
 		java.util.Arrays.fill(rain, UNKNOWN);
 		byte[] baseLayer = new byte[size * size];

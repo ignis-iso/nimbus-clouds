@@ -11,6 +11,7 @@ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import dev.nimbusclouds.client.cloud.CloudField;
 import dev.nimbusclouds.client.cloud.CloudKind;
 import dev.nimbusclouds.client.cloud.CloudMesher;
 import dev.nimbusclouds.client.cloud.CloudShape;
@@ -588,7 +589,7 @@ public final class NimbusCloudRenderer implements AutoCloseable {
 		}
 
 		double top = (64 - Long.numberOfLeadingZeros(column)) * m.shape().cellHeight();
-		return top > m.shape().thickness() * 1.5 ? 0.4F : 0.0F;
+		return top > m.shape().thickness() * CloudField.SHOWER_TOP_FACTOR ? 0.4F : 0.0F;
 	}
 
 	/** Whether a low cloud hangs over this world column. False when Nimbus is off or has no clouds there yet. */
