@@ -949,6 +949,20 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		}
 
 		// NIMBUS_FOCUS=shadows shows the clouds' shadows on the ground, with the setting on and off.
+		// NIMBUS_FOCUS=heights: fair-weather cumulus at low and middle coverage, from the ground, level with their base and from above.
+		if ("heights".equals(System.getenv("NIMBUS_FOCUS"))) {
+			setConfig(context, "stormFrequency", 0.0);
+			for (double coverage : new double[]{0.2, 0.4}) {
+				setConfig(context, "coverage", coverage);
+				context.waitTicks(200);
+				String c = String.valueOf(Math.round(coverage * 100));
+				shot(context, world, "time set 6000", "tp @a 0 -50 0 -60 -8", "h" + c + "_ground");
+				shot(context, world, "time set 6000", "tp @a 0 180 0 -60 -4", "h" + c + "_base");
+				shot(context, world, "time set 6000", "tp @a 0 420 0 -60 22", "h" + c + "_above");
+			}
+			return;
+		}
+
 		if ("shadows".equals(System.getenv("NIMBUS_FOCUS"))) {
 			shadowShots(context, world);
 			return;
