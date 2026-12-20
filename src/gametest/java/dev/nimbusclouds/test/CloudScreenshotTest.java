@@ -949,6 +949,20 @@ public class CloudScreenshotTest implements FabricClientGameTest {
 		}
 
 		// NIMBUS_FOCUS=shadows shows the clouds' shadows on the ground, with the setting on and off.
+		// NIMBUS_FOCUS=void: past the last chunk, with the sky below the horizon (run with -Pcompat=sodium,voxy, which
+		// takes the game's distance fog away): no cloud shadows may show where nothing was drawn.
+		if ("void".equals(System.getenv("NIMBUS_FOCUS"))) {
+			setConfig(context, "coverage", 0.5);
+			context.waitTicks(200);
+			shot(context, world, "time set 6000", "tp @a 0 120 0 -60 22", "v_shadows");
+			shot(context, world, "time set 6000", "tp @a 0 120 0 -60 50", "v_shadows_down");
+			setFlag(context, "cloudShadows", false);
+			context.waitTicks(40);
+			shot(context, world, "time set 6000", "tp @a 0 120 0 -60 22", "v_shadows_off");
+			setFlag(context, "cloudShadows", true);
+			return;
+		}
+
 		// NIMBUS_FOCUS=heights: fair-weather cumulus at low and middle coverage, from the ground, level with their base and from above.
 		if ("heights".equals(System.getenv("NIMBUS_FOCUS"))) {
 			setConfig(context, "stormFrequency", 0.0);

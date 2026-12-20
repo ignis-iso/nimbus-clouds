@@ -256,6 +256,12 @@ final class CloudShadows implements AutoCloseable {
 		thread.setPriority(Thread.MIN_PRIORITY);
 		return thread;
 	});
+	/**
+	 * The game's depth where nothing was drawn (its depth is reversed: 0 is the far plane). Those pixels
+	 * are the sky and take no shadow.
+	 */
+	private static final float GAME_EMPTY_DEPTH = 0.0F;
+
 	/** Where each block column is open to the sky: only there do the shadows fall (see SkyHeights). */
 	private final SkyHeights skyHeights = new SkyHeights();
 	/** The game's sky and block light around the camera: the shadow takes away only the sky's share (see LightVolume). */
@@ -374,7 +380,7 @@ final class CloudShadows implements AutoCloseable {
 		this.drawPending = false;
 		Vec3 camera = net.minecraft.client.Minecraft.getInstance().gameRenderer.mainCamera().position();
 		boolean zeroToOne = RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();
-		this.draw(target.getColorTextureView(), depth, camera, null, RenderSystem.getModelViewMatrixCopy(), zeroToOne, 1.0F, true, terrainHeights);
+		this.draw(target.getColorTextureView(), depth, camera, null, RenderSystem.getModelViewMatrixCopy(), zeroToOne, GAME_EMPTY_DEPTH, true, terrainHeights);
 		return true;
 	}
 
@@ -392,7 +398,7 @@ final class CloudShadows implements AutoCloseable {
 		this.drawPending = false;
 		Vec3 camera = net.minecraft.client.Minecraft.getInstance().gameRenderer.mainCamera().position();
 		boolean zeroToOne = RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();
-		this.draw(target.getColorTextureView(), depth, camera, null, viewRotation, zeroToOne, 1.0F, false, terrainHeights);
+		this.draw(target.getColorTextureView(), depth, camera, null, viewRotation, zeroToOne, GAME_EMPTY_DEPTH, false, terrainHeights);
 	}
 
 	/**
